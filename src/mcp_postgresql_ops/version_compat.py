@@ -159,40 +159,39 @@ async def get_postgresql_version(database: str = None, force_refresh: bool = Fal
         
     Returns:
         PostgreSQLVersion object
+
+    Raises:
+        RuntimeError: If the version cannot be queried or parsed. Nothing is
+            cached in that case, so the next call retries detection.
     """
     global _cached_version
-    
+
     if _cached_version is not None and not force_refresh:
         return _cached_version
-        
+
     try:
         result = await execute_single_query("SELECT version()", database=database)
-        version_string = result.get('version', '')
-        
-        # Parse version string like "PostgreSQL 16.1 on x86_64-pc-linux-gnu..."
-        version_match = re.search(r'PostgreSQL\s+(\d+)\.?(\d*)\.?(\d*)', version_string)
-        
-        if version_match:
-            major = int(version_match.group(1))
-            minor = int(version_match.group(2) or 0)
-            patch = int(version_match.group(3) or 0)
-            
-            _cached_version = PostgreSQLVersion(major, minor, patch)
-            logger.info(f"Detected PostgreSQL version: {_cached_version}")
-            return _cached_version
-        else:
-            logger.warning(f"Could not parse version string: {version_string}")
-            # Default to PostgreSQL 12 (minimum supported) if parsing fails
-            # so queries degrade gracefully on any version
-            _cached_version = PostgreSQLVersion(12, 0, 0)
-            return _cached_version
-
     except Exception as e:
         logger.error(f"Failed to get PostgreSQL version: {e}")
-        # Default to PostgreSQL 12 (minimum supported) if version detection fails
-        # so queries degrade gracefully on any version
-        _cached_version = PostgreSQLVersion(12, 0, 0)
-        return _cached_version
+        raise RuntimeError(f"Failed to detect PostgreSQL version: {e}") from e
+
+    version_string = (result or {}).get('version') or ''
+
+    # Parse version string like "PostgreSQL 16.1 on x86_64-pc-linux-gnu..."
+    version_match = re.search(r'PostgreSQL\s+(\d+)\.?(\d*)\.?(\d*)', version_string)
+    if not version_match:
+        logger.error(f"Could not parse version string: {version_string!r}")
+        raise RuntimeError(
+            f"Failed to detect PostgreSQL version: unrecognized version() result {version_string!r}"
+        )
+
+    major = int(version_match.group(1))
+    minor = int(version_match.group(2) or 0)
+    patch = int(version_match.group(3) or 0)
+
+    _cached_version = PostgreSQLVersion(major, minor, patch)
+    logger.info(f"Detected PostgreSQL version: {_cached_version}")
+    return _cached_version
 
 async def check_feature_availability(feature: str, database: str = None) -> bool:
     """
@@ -204,6 +203,9 @@ async def check_feature_availability(feature: str, database: str = None) -> bool
         
     Returns:
         True if feature is available
+
+    Raises:
+        RuntimeError: If the PostgreSQL version cannot be detected.
     """
     version = await get_postgresql_version(database)
     

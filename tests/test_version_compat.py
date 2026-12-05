@@ -3,10 +3,12 @@ import re
 from unittest.mock import AsyncMock, patch
 import pytest
 
+import mcp_postgresql_ops.version_compat as vc
 from mcp_postgresql_ops.version_compat import (
     PostgreSQLVersion,
     VersionAwareQueries,
     get_pg_stat_statements_query,
+    get_postgresql_version,
 )
 
 TRAILING_COMMA_PATTERN = re.compile(r',\s*FROM\b', re.IGNORECASE)
@@ -303,3 +305,47 @@ class TestVersionAwareQueriesSQL:
             VersionAwareQueries.get_all_tables_stats_query, 16, include_system=False
         )
         assert "pg_stat_user_tables" in query
+
+
+class TestGetPostgresqlVersionDetection:
+    """Detection parses version(), and failures raise without caching a fake version."""
+
+    @pytest.fixture(autouse=True)
+    def _clear_cache(self, monkeypatch):
+        monkeypatch.setattr(vc, "_cached_version", None)
+
+    @staticmethod
+    def _patch_query(**kwargs):
+        return patch(
+            "mcp_postgresql_ops.version_compat.execute_single_query",
+            new_callable=AsyncMock,
+            **kwargs,
+        )
+
+    @pytest.mark.parametrize("version_string,expected", [
+        ("PostgreSQL 16.1 on x86_64-pc-linux-gnu", PostgreSQLVersion(16, 1, 0)),
+        ("PostgreSQL 12.22 (Debian 12.22-1) on aarch64", PostgreSQLVersion(12, 22, 0)),
+        ("PostgreSQL 18beta1 on x86_64-pc-linux-gnu", PostgreSQLVersion(18, 0, 0)),
+    ])
+    async def test_parses_and_caches(self, version_string, expected):
+        with self._patch_query(return_value={"version": version_string}) as query:
+            assert await get_postgresql_version() == expected
+            assert await get_postgresql_version() == expected
+        assert query.await_count == 1
+        assert vc._cached_version == expected
+
+    @pytest.mark.parametrize("query_kwargs", [
+        {"side_effect": OSError("connection refused")},
+        {"return_value": None},
+        {"return_value": {"version": None}},
+        {"return_value": {"version": "SomeEngine v23.1"}},
+    ], ids=["query-error", "no-row", "null-version", "unparseable"])
+    async def test_failure_raises_and_is_not_cached(self, query_kwargs):
+        with self._patch_query(**query_kwargs):
+            with pytest.raises(RuntimeError, match="Failed to detect PostgreSQL version"):
+                await get_postgresql_version()
+        assert vc._cached_version is None
+
+        # The next call retries detection instead of reusing a fallback.
+        with self._patch_query(return_value={"version": "PostgreSQL 17.2 on x"}):
+            assert await get_postgresql_version() == PostgreSQLVersion(17, 2, 0)

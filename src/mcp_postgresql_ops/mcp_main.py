@@ -4108,7 +4108,11 @@ def main(argv: Optional[list] = None) -> None:
             # os.environ["HOST"] = host
             # os.environ["PORT"] = str(port)
             # mcp.run(transport="streamable-http")
-            mcp.run(transport="streamable-http", host=host, port=port)
+            # Stateless: no session IDs, so clients and proxies keep working
+            # after a server restart instead of failing on a stale session ID.
+            mcp.run(
+                transport="streamable-http", host=host, port=port, stateless_http=True
+            )
         else:
             logger.info("Starting MCP PostgreSQL server with stdio transport")
             # mcp.run()

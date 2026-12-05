@@ -440,6 +440,15 @@ mcp-postgresql-ops \
 - `--secret-key`: Secret key for Bearer token authentication (required when auth enabled)
 - `--log-level`: Logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL) - Default: `INFO`
 
+**Streamable HTTP runs without sessions (stateless HTTP).** The server issues no
+`Mcp-Session-Id` and handles each POST request on its own, so clients and
+proxies such as MCPO keep working after the server restarts instead of failing
+on an old session ID. `GET` and `DELETE` on `/mcp` return `405 Method Not
+Allowed`. Features that need a session are unavailable in this mode:
+server-to-client requests (sampling, elicitation, roots), notifications on a
+standalone stream (such as `list_changed`), stream resumption, and per-session
+state. This server's tools use none of them.
+
 ---
 
 ## Environment Variables
