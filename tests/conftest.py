@@ -106,6 +106,13 @@ def docker_compose_pg():
         yield
         return
 
+    if os.environ.get("MCP_TEST_SKIP_DOCKER") == "1":
+        # Use whatever PostgreSQL instances are already listening on the
+        # PG_VERSIONS ports; pg_config skips the versions that are not.
+        print("\n[conftest] MCP_TEST_SKIP_DOCKER=1 — not starting containers.")
+        yield
+        return
+
     print("\n[conftest] Starting test PostgreSQL containers (PG 12-18)...")
     subprocess.run(
         ["docker", "compose", "-f", DOCKER_COMPOSE_FILE, "up", "-d"],

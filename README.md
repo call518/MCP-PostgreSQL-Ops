@@ -1281,6 +1281,13 @@ uv run pytest tests/test_tools_integration.py -v
 
 > **Note**: Docker must be running for integration tests. The test stack uses ports 5412–5418 (PG 12–18).
 
+To run the integration tests without Docker, start PostgreSQL yourself on one or more of those ports (user `postgres`, password `testpass`, database `testdb` loaded with `tests/docker/init-test-db.sql`, `pg_stat_statements` preloaded) and set `MCP_TEST_SKIP_DOCKER=1`. Versions with no server on their port are skipped:
+
+```bash
+# Example: only PostgreSQL 16 on port 5416
+MCP_TEST_SKIP_DOCKER=1 uv run pytest tests/test_tools_integration.py -k PG16 -v
+```
+
 ### Version Compatibility Testing
 
 The MCP server automatically adapts to PostgreSQL versions 12-18. To test across versions:
