@@ -1,7 +1,7 @@
 [project]
 name = "mcp-postgresql-ops"
 dynamic = ["version"]
-description = "Add your description here"
+description = "MCP server for PostgreSQL monitoring and operations: performance, bloat, locks, vacuum, replication and schema tools for PostgreSQL 12-18."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 authors = [{ name = "JungJungIn", email = "call518@gmail.com" }]
@@ -9,7 +9,10 @@ dependencies = [
     "fastmcp>=2.12.3",
     "asyncpg>=0.29.0",
     "psycopg2-binary>=2.9.7",
-    "setuptools-scm>=10.0.5",
+]
+
+[dependency-groups]
+dev = [
     "pre-commit>=4.6.0",
 ]
 
