@@ -1016,6 +1016,7 @@ Send these requests in order to run a routine review.
   - "Check WAL summarizer progress and configuration."
   - 📈 **PG17+**: WAL summarizer monitoring via `pg_get_wal_summarizer_state()`
   - ❌ **PG12-16**: Not available (returns informational message)
+  - 🔄 **Output change (3.5.4+)**: A failed state or summaries query is reported with its PostgreSQL error (`WAL summarizer state query failed: ...`, `WAL summaries query failed: ...`) instead of a fixed "unavailable" line.
 - **get_async_io_status** (New! PG 18+)
   - "Show async I/O subsystem status."
   - "Monitor pg_aios for async I/O operations."
@@ -1023,11 +1024,13 @@ Send these requests in order to run a routine review.
   - "Show pg_aios view for I/O operation monitoring."
   - 📈 **PG18+**: `pg_aios` view for async I/O monitoring
   - ❌ **PG12-17**: Not available (returns informational message)
+  - 🔄 **Output change (3.5.4+)**: A failed `pg_aios` query is reported with its error (`pg_aios query failed: ...`) instead of `pg_aios view unavailable`. A role without `pg_read_all_stats` gets `permission denied for view pg_aios`.
 - **get_per_backend_io_stats** (New! PG 18+)
   - "Show per-backend I/O and WAL statistics."
   - "Analyze I/O patterns by individual backend process."
   - 📈 **PG18+**: Per-backend I/O stats with WAL statistics
   - ❌ **PG12-17**: Not available (returns informational message)
+  - 🔄 **Output change (3.5.4+)**: I/O timing columns are named `*_time_ms` and shown in milliseconds rounded to 2 decimals. The WAL section is shown on PostgreSQL 18 again, and a failed WAL query is reported with its error (`Per-backend WAL stats query failed: ...`).
 
 ### 🟡 Extension-Dependent Tools
 
@@ -1042,6 +1045,7 @@ Send these requests in order to run a routine review.
   - 📈 **Version-Compatible**: PG12 uses `total_time` → `total_exec_time` mapping; PG13+ uses native columns
   - 💡 **Cross-Version**: Automatically adapts query structure for PostgreSQL 12-18 compatibility
   - 📈 **PG17+ / PG18+**: Adds `stats_since` (PG17+) and `parallel_workers` (PG18+)
+  - 🔄 **Output change (3.5.4+)**: `*_exec_time` and `*blk_read_time`/`*blk_write_time` are converted from milliseconds before formatting. Earlier versions showed them 1000 times too large (for example, 4 seconds as `1.11h`).
 - **get_pg_stat_monitor_recent_queries** (Optional, uses `pg_stat_monitor`)
   - "Show recent queries in real time."
   - "Monitor query activity for the last 5 minutes."
@@ -1049,6 +1053,7 @@ Send these requests in order to run a routine review.
   - "Track recent queries in ecommerce database."
   - 📈 **Version-Compatible**: PG12 uses `total_time` → `total_exec_time` mapping; PG13+ uses native columns
   - 💡 **Cross-Version**: Automatically adapts query structure for PostgreSQL 12-18 compatibility
+  - 🔄 **Output change (3.5.4+)**: `total_exec_time` and `mean_exec_time` are converted from milliseconds before formatting (earlier versions showed them 1000 times too large).
 
 ### 🔧 Advanced Usage Examples
 

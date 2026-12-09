@@ -14,7 +14,7 @@ RUN dnf install -y epel-release \
 # Application source is mounted by Docker Compose at runtime.
 COPY pyproject.toml uv.lock /tmp/deps/
 RUN pip install --no-cache-dir 'uv==0.7.20' \
-        && uv export --project /tmp/deps --locked --no-emit-project --no-hashes \
+        && uv export --project /tmp/deps --locked --no-dev --no-emit-project --no-hashes \
                 -o /tmp/deps/requirements.txt \
         && pip install --no-cache-dir --no-deps -r /tmp/deps/requirements.txt \
         && rm -rf /tmp/deps
