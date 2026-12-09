@@ -237,6 +237,8 @@ async def get_wal_status() -> str:
     
     [Exact Functionality]:
     - Show current WAL location and LSN information
+      (on a standby: the last replayed LSN, so current_wal_lsn and
+      wal_mb_generated describe replay progress)
     - Display WAL file generation rate and size statistics
     - Monitor WAL archiving status and lag
     - Provide WAL-related configuration and activity metrics
@@ -3903,18 +3905,18 @@ async def get_per_backend_io_stats(database_name: Optional[str] = None, limit: i
             bio.object,
             bio.context,
             bio.reads,
-            bio.read_time as read_time_ms,
+            ROUND(bio.read_time::numeric, 2) as read_time_ms,
             bio.writes,
-            bio.write_time as write_time_ms,
+            ROUND(bio.write_time::numeric, 2) as write_time_ms,
             bio.writebacks,
-            bio.writeback_time as writeback_time_ms,
+            ROUND(bio.writeback_time::numeric, 2) as writeback_time_ms,
             bio.extends,
-            bio.extend_time as extend_time_ms,
+            ROUND(bio.extend_time::numeric, 2) as extend_time_ms,
             bio.hits,
             bio.evictions,
             bio.reuses,
             bio.fsyncs,
-            bio.fsync_time as fsync_time_ms
+            ROUND(bio.fsync_time::numeric, 2) as fsync_time_ms
         FROM pg_stat_activity a
         CROSS JOIN LATERAL pg_stat_get_backend_io(a.pid) bio
         WHERE a.pid <> pg_backend_pid()
