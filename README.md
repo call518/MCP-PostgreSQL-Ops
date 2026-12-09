@@ -479,6 +479,13 @@ state. This server's tools use none of them.
 
 **Note**: `POSTGRES_DB` serves as the default target database for operations when no specific database is specified. In Docker environments, if set to a non-default name, this database will be automatically created during initial PostgreSQL startup.
 
+**TLS to PostgreSQL**: The server connects with asyncpg, which reads the libpq environment variables below. Set them next to the `POSTGRES_*` variables:
+
+- `PGSSLMODE`: `disable`, `allow`, `prefer` (default: use TLS when the server offers it), `require`, `verify-ca` or `verify-full`.
+- `PGSSLROOTCERT`: CA certificate file used by `verify-ca` and `verify-full`. If it is not set, the default is `~/.postgresql/root.crt`.
+
+With `verify-full`, `POSTGRES_HOST` must match the host name in the server certificate.
+
 **Port Configuration**: The built-in PostgreSQL container uses port mapping `15432:5432` where:
 - `POSTGRES_PORT=15432`: External port for host access and MCP server connections
 - `DOCKER_INTERNAL_PORT_POSTGRESQL=5432`: Internal container port (PostgreSQL default)
