@@ -1016,6 +1016,7 @@ Send these requests in order to run a routine review.
   - "Check WAL summarizer progress and configuration."
   - 📈 **PG17+**: WAL summarizer monitoring via `pg_get_wal_summarizer_state()`
   - ❌ **PG12-16**: Not available (returns informational message)
+  - 🔄 **Output change (3.5.4+)**: A failed state or summaries query is reported with its PostgreSQL error (`WAL summarizer state query failed: ...`, `WAL summaries query failed: ...`) instead of a fixed "unavailable" line.
 - **get_async_io_status** (New! PG 18+)
   - "Show async I/O subsystem status."
   - "Monitor pg_aios for async I/O operations."
@@ -1023,6 +1024,7 @@ Send these requests in order to run a routine review.
   - "Show pg_aios view for I/O operation monitoring."
   - 📈 **PG18+**: `pg_aios` view for async I/O monitoring
   - ❌ **PG12-17**: Not available (returns informational message)
+  - 🔄 **Output change (3.5.4+)**: A failed `pg_aios` query is reported with its error (`pg_aios query failed: ...`) instead of `pg_aios view unavailable`. A role without `pg_read_all_stats` gets `permission denied for view pg_aios`.
 - **get_per_backend_io_stats** (New! PG 18+)
   - "Show per-backend I/O and WAL statistics."
   - "Analyze I/O patterns by individual backend process."

@@ -3761,7 +3761,7 @@ async def get_wal_summarizer_status(database_name: Optional[str] = None) -> str:
             result.append("\n" + format_table_data(state, "WAL Summarizer State"))
         except Exception as e:
             logger.debug(f"WAL summarizer state query failed: {e}")
-            result.append("\nWAL summarizer state unavailable (summarize_wal may be disabled)")
+            result.append(f"\nWAL summarizer state query failed: {e}")
 
         try:
             summaries_query = """
@@ -3777,7 +3777,7 @@ async def get_wal_summarizer_status(database_name: Optional[str] = None) -> str:
                 result.append("\nNo WAL summaries available yet")
         except Exception as e:
             logger.debug(f"WAL summaries query failed: {e}")
-            result.append("\nWAL summaries unavailable")
+            result.append(f"\nWAL summaries query failed: {e}")
 
         return "\n".join(result)
 
@@ -3839,7 +3839,7 @@ async def get_async_io_status(database_name: Optional[str] = None) -> str:
                 result.append("\nNo active async I/O operations at this moment")
         except Exception as e:
             logger.debug(f"pg_aios query failed: {e}")
-            result.append("\npg_aios view unavailable")
+            result.append(f"\npg_aios query failed: {e}")
 
         return "\n".join(result)
 
@@ -3954,6 +3954,7 @@ async def get_per_backend_io_stats(database_name: Optional[str] = None, limit: i
                 result.append("\n" + format_table_data(wal_stats, f"Per-Backend WAL Statistics (Top {limit})"))
         except Exception as e:
             logger.debug(f"Per-backend WAL stats query failed: {e}")
+            result.append(f"\nPer-backend WAL stats query failed: {e}")
 
         return "\n".join(result) if result else "No per-backend statistics available"
 
