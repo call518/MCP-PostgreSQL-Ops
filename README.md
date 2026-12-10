@@ -954,7 +954,7 @@ Send these requests in order to run a routine review.
   - "Monitor TOAST table I/O statistics."
   - "Show disk reads vs buffer cache hits for tables in public schema."
   - 💡 **Enhanced with**: `track_io_timing = on` for accurate timing
-  - 🔄 **Output change (3.5.5+)**: Tables without indexes are listed (they were dropped by the activity filter), and `total_disk_reads` counts a missing index counter as 0. `index_hit_ratio_percent` is `NULL` instead of `0` for a table without indexes.
+  - 🔄 **Output change (3.5.5+)**: Tables without indexes are listed (they were dropped by the activity filter), and `total_disk_reads` counts a missing index counter as 0. `index_hit_ratio_percent` is `NULL` instead of `0` for a table without indexes, and `toast_hit_ratio_percent` is `NULL` instead of `0` for a table without a TOAST table.
 - **get_index_io_stats**
   - "Show index I/O performance and buffer efficiency."
   - "Identify indexes causing excessive disk I/O."

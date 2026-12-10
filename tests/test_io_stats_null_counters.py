@@ -80,3 +80,11 @@ def test_table_io_stats_index_hit_ratio_is_null_without_indexes():
     block = block[block.rindex("CASE"):]
     assert "WHEN idx_blks_read IS NULL OR idx_blks_hit IS NULL THEN NULL" in block
     assert block.index("IS NULL") < block.index("ELSE 0")
+
+
+def test_table_io_stats_toast_hit_ratio_is_null_without_toast_table():
+    sql = _query("get_table_io_stats", 16)
+    block = sql[: sql.index("as toast_hit_ratio_percent")]
+    block = block[block.rindex("CASE"):]
+    assert "WHEN toast_blks_read IS NULL OR toast_blks_hit IS NULL THEN NULL" in block
+    assert block.index("IS NULL") < block.index("ELSE 0")

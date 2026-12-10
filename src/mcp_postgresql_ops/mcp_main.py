@@ -3300,6 +3300,7 @@ async def get_table_io_stats(database_name: Optional[str] = None, schema_name: s
             COALESCE(toast_blks_read, 0) as toast_disk_reads,
             COALESCE(toast_blks_hit, 0) as toast_buffer_hits,
             CASE 
+                WHEN toast_blks_read IS NULL OR toast_blks_hit IS NULL THEN NULL
                 WHEN COALESCE(toast_blks_read, 0) + COALESCE(toast_blks_hit, 0) > 0 THEN
                     ROUND((COALESCE(toast_blks_hit, 0)::numeric / 
                            (COALESCE(toast_blks_read, 0) + COALESCE(toast_blks_hit, 0))) * 100, 2)
