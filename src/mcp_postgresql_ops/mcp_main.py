@@ -3145,6 +3145,7 @@ async def get_io_stats(limit: int = 20, database_name: Optional[str] = None) -> 
                 fsyncs,
                 ROUND(fsync_time::numeric, 2) as fsync_time_ms,
                 CASE
+                    WHEN reads IS NULL OR hits IS NULL THEN NULL
                     WHEN (reads + hits) > 0 THEN
                         ROUND((hits::numeric / (reads + hits)) * 100, 2)
                     ELSE 0
@@ -3158,36 +3159,43 @@ async def get_io_stats(limit: int = 20, database_name: Optional[str] = None) -> 
             explanation = "Detailed I/O statistics showing all backend types, contexts, and timing information"
         else:
             # PostgreSQL 12-15: Fall back to pg_statio_* views
+            # idx_blks_* is NULL for a table without indexes, and toast_blks_* /
+            # tidx_blks_* are NULL for a table without a TOAST table. Treat a
+            # missing component as 0 blocks so one NULL does not turn the sum
+            # NULL, which would drop the row and misplace it in the ORDER BY.
             query = f"""
-            SELECT 
+            SELECT
                 'relation I/O (fallback)' as backend_type,
                 'heap+index+toast' as object,
                 'basic' as context,
-                (heap_blks_read + idx_blks_read + toast_blks_read + tidx_blks_read) as reads,
+                reads,
                 0 as read_time_ms,
                 0 as writes,
                 0 as write_time_ms,
                 0 as extends,
                 0 as extend_time_ms,
-                (heap_blks_hit + idx_blks_hit + toast_blks_hit + tidx_blks_hit) as hits,
+                hits,
                 0 as evictions,
                 0 as reuses,
                 0 as fsyncs,
                 0 as fsync_time_ms,
-                CASE 
-                    WHEN ((heap_blks_read + idx_blks_read + toast_blks_read + tidx_blks_read) + 
-                          (heap_blks_hit + idx_blks_hit + toast_blks_hit + tidx_blks_hit)) > 0 THEN
-                        ROUND(((heap_blks_hit + idx_blks_hit + toast_blks_hit + tidx_blks_hit)::numeric / 
-                               ((heap_blks_read + idx_blks_read + toast_blks_read + tidx_blks_read) +
-                                (heap_blks_hit + idx_blks_hit + toast_blks_hit + tidx_blks_hit))) * 100, 2)
+                CASE
+                    WHEN (reads + hits) > 0 THEN
+                        ROUND((hits::numeric / (reads + hits)) * 100, 2)
                     ELSE 0
                 END as hit_ratio_percent,
-                schemaname || '.' || relname as table_name
-            FROM pg_statio_all_tables
-            WHERE (heap_blks_read + idx_blks_read + toast_blks_read + tidx_blks_read +
-                   heap_blks_hit + idx_blks_hit + toast_blks_hit + tidx_blks_hit) > 0
-            ORDER BY ((heap_blks_read + idx_blks_read + toast_blks_read + tidx_blks_read) + 
-                     (heap_blks_hit + idx_blks_hit + toast_blks_hit + tidx_blks_hit)) DESC
+                table_name
+            FROM (
+                SELECT
+                    schemaname || '.' || relname as table_name,
+                    (COALESCE(heap_blks_read, 0) + COALESCE(idx_blks_read, 0) +
+                     COALESCE(toast_blks_read, 0) + COALESCE(tidx_blks_read, 0)) as reads,
+                    (COALESCE(heap_blks_hit, 0) + COALESCE(idx_blks_hit, 0) +
+                     COALESCE(toast_blks_hit, 0) + COALESCE(tidx_blks_hit, 0)) as hits
+                FROM pg_statio_all_tables
+            ) t
+            WHERE (reads + hits) > 0
+            ORDER BY (reads + hits) DESC
             LIMIT {limit}
             """
             title = f"Basic I/O Statistics (pg_statio_* fallback - PostgreSQL {pg_version})"
@@ -3265,7 +3273,8 @@ async def get_table_io_stats(database_name: Optional[str] = None, schema_name: s
             params.append(schema_name)
         
         # Only show tables with actual I/O activity
-        where_conditions.append("(heap_blks_read + heap_blks_hit + idx_blks_read + idx_blks_hit + COALESCE(toast_blks_read, 0) + COALESCE(toast_blks_hit, 0) + COALESCE(tidx_blks_read, 0) + COALESCE(tidx_blks_hit, 0)) > 0")
+        # idx_blks_* is NULL for a table without indexes, so COALESCE it too
+        where_conditions.append("(heap_blks_read + heap_blks_hit + COALESCE(idx_blks_read, 0) + COALESCE(idx_blks_hit, 0) + COALESCE(toast_blks_read, 0) + COALESCE(toast_blks_hit, 0) + COALESCE(tidx_blks_read, 0) + COALESCE(tidx_blks_hit, 0)) > 0")
         
         where_clause = "WHERE " + " AND ".join(where_conditions) if where_conditions else ""
         
@@ -3283,6 +3292,7 @@ async def get_table_io_stats(database_name: Optional[str] = None, schema_name: s
             idx_blks_read as index_disk_reads,
             idx_blks_hit as index_buffer_hits,
             CASE 
+                WHEN idx_blks_read IS NULL OR idx_blks_hit IS NULL THEN NULL
                 WHEN idx_blks_read + idx_blks_hit > 0 THEN
                     ROUND((idx_blks_hit::numeric / (idx_blks_read + idx_blks_hit)) * 100, 2)
                 ELSE 0
@@ -3290,6 +3300,7 @@ async def get_table_io_stats(database_name: Optional[str] = None, schema_name: s
             COALESCE(toast_blks_read, 0) as toast_disk_reads,
             COALESCE(toast_blks_hit, 0) as toast_buffer_hits,
             CASE 
+                WHEN toast_blks_read IS NULL OR toast_blks_hit IS NULL THEN NULL
                 WHEN COALESCE(toast_blks_read, 0) + COALESCE(toast_blks_hit, 0) > 0 THEN
                     ROUND((COALESCE(toast_blks_hit, 0)::numeric / 
                            (COALESCE(toast_blks_read, 0) + COALESCE(toast_blks_hit, 0))) * 100, 2)
@@ -3297,7 +3308,7 @@ async def get_table_io_stats(database_name: Optional[str] = None, schema_name: s
             END as toast_hit_ratio_percent,
             COALESCE(tidx_blks_read, 0) as toast_idx_disk_reads,
             COALESCE(tidx_blks_hit, 0) as toast_idx_buffer_hits,
-            heap_blks_read + idx_blks_read + COALESCE(toast_blks_read, 0) + COALESCE(tidx_blks_read, 0) as total_disk_reads
+            heap_blks_read + COALESCE(idx_blks_read, 0) + COALESCE(toast_blks_read, 0) + COALESCE(tidx_blks_read, 0) as total_disk_reads
         FROM pg_statio_user_tables
         {where_clause}
         ORDER BY total_disk_reads DESC, schemaname, relname
