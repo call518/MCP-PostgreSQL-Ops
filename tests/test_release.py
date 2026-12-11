@@ -54,12 +54,32 @@ def test_distribution_versions(tmp_path, version):
 def test_notes_use_previous_release_and_preserve_messages():
     message = "Fix issue\n\n```\n$(touch unwanted)\n```"
     with patch("scripts.publish_release.command") as command:
-        command.side_effect = ["new", "old", "", f"abcdef123\0{message}\0"]
+        command.side_effect = ["new", "old", "", f"abcdef123\0" f"0\0{message}\0"]
         notes = release_notes("owner/repo", "1.2.3", "1.2.2")
     assert message in notes
     assert "````text" in notes
     assert "compare/1.2.2...1.2.3" in notes
     assert command.call_args.args[-2:] == ("old..new", "--")
+
+
+def test_notes_list_commits_newest_first():
+    with patch("scripts.publish_release.command") as command:
+        command.side_effect = [
+            "new", "old", "", "bbbbbbb2\0" "2\0Newer\0aaaaaaa1\0" "1\0Older\0",
+        ]
+        notes = release_notes("owner/repo", "1.2.3", "1.2.2")
+    assert "--reverse" not in command.call_args.args
+    assert "--topo-order" in command.call_args.args
+    assert notes.index("Newer") < notes.index("Older")
+
+
+def test_notes_show_author_date_in_utc():
+    # 1765411326 is 2025-12-11 00:02:06 UTC; output must not depend on local TZ.
+    with patch("scripts.publish_release.command") as command:
+        command.side_effect = ["new", "old", "", "abcdef123\0" "1765411326\0Fix\0"]
+        notes = release_notes("owner/repo", "1.2.3", "1.2.2")
+    assert "%at" in next(a for a in command.call_args.args if a.startswith("--format"))
+    assert "/commit/abcdef123)\n2025-12-11 00:02:06 UTC\n\n```text\nFix\n" in notes
 
 
 @pytest.mark.parametrize("draft", [False, True])
