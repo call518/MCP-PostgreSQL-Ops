@@ -1,8 +1,8 @@
 # Changelog
 
 Generated from Git history by `python scripts/generate_changelog.py`.
-Each release lists its non-merge commits, newest first;
-dates are tag dates in UTC.
+Each release lists its non-merge commits, newest first, except commits
+that change only CHANGELOG.md; dates are tag dates in UTC.
 
 ## [3.5.5](https://github.com/call518/MCP-PostgreSQL-Ops/compare/3.5.4...3.5.5) - 2026-12-11
 

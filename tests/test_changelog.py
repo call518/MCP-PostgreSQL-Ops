@@ -13,6 +13,9 @@ from scripts.generate_changelog import changelog, github_repository
 URL = "https://github.com/owner/repo"
 # 1765411326 is 2025-12-11 00:02:06 UTC (2025-12-11 09:02:06 +0900).
 TAG_DATE = 1765411326
+# 1765497600 is 2025-12-12 00:00:00 UTC, used as "today" for a new version.
+TODAY = 1765497600
+LOG_PATHSPEC = ("--", ".", ":(exclude)CHANGELOG.md")
 
 
 def fake_git(tags: list[str], logs: dict[str, list[tuple[str, str]]]):
@@ -21,15 +24,20 @@ def fake_git(tags: list[str], logs: dict[str, list[tuple[str, str]]]):
     def git(*args: str) -> str:
         if args[0] == "for-each-ref":
             return "\n".join(f"{tag}\0{TAG_DATE}" for tag in tags)
-        revision = args[-2]
+        assert args[-3:] == LOG_PATHSPEC
+        assert "--full-history" in args
+        revision = args[-4]
         return "".join(f"{sha}\0{subject}\0" for sha, subject in logs[revision])
 
     return git
 
 
-def render(tags, logs) -> str:
-    with patch("scripts.generate_changelog.git", fake_git(tags, logs)):
-        return changelog("owner/repo")
+def render(tags, logs, upcoming=None) -> str:
+    with (
+        patch("scripts.generate_changelog.git", fake_git(tags, logs)),
+        patch("scripts.generate_changelog.time", return_value=TODAY),
+    ):
+        return changelog("owner/repo", upcoming)
 
 
 @pytest.mark.parametrize(
@@ -99,3 +107,41 @@ def test_subjects_escape_markdown(subject, rendered):
 def test_non_release_tag_fails():
     with pytest.raises(ValueError):
         render(["1.0.0", "v2"], {})
+
+
+@pytest.mark.parametrize("upcoming", ["3.5.6", "4.0.0"])
+def test_version_adds_section_for_untagged_commits(upcoming):
+    notes = render(
+        ["3.5.4", "3.5.5"],
+        {
+            "3.5.5..HEAD": [("c" * 40, "Untagged change")],
+            "3.5.4..3.5.5": [("b" * 40, "Released")],
+            "3.5.4": [("a" * 40, "Older")],
+        },
+        upcoming,
+    )
+    headings = [line for line in notes.splitlines() if line.startswith("## ")]
+    assert headings == [
+        f"## [{upcoming}]({URL}/compare/3.5.5...{upcoming}) - 2025-12-12",
+        f"## [3.5.5]({URL}/compare/3.5.4...3.5.5) - 2025-12-11",
+        f"## [3.5.4]({URL}/commits/3.5.4) - 2025-12-11",
+    ]
+    assert notes.index("Untagged change") < notes.index("Released")
+
+
+@pytest.mark.parametrize(
+    ("tags", "logs", "upcoming", "error"),
+    [
+        (["1.0.0"], {}, "v1.0.1", "major.minor.patch"),
+        (["1.0.0"], {}, "1.0.1-rc1", "major.minor.patch"),
+        (["1.0.0", "1.2.0"], {}, "1.2.0", "must be higher than the latest tag 1.2.0"),
+        (["1.0.0", "1.2.0"], {}, "1.1.0", "must be higher than the latest tag 1.2.0"),
+        # Numeric, not string, order: 1.10.0 is higher than 1.9.0.
+        (["1.10.0"], {}, "1.9.0", "must be higher than the latest tag 1.10.0"),
+        ([], {}, "1.0.0", "needs at least one existing release tag"),
+        (["1.0.0"], {"1.0.0..HEAD": []}, "1.0.1", "No commits to release since 1.0.0"),
+    ],
+)
+def test_version_is_rejected(tags, logs, upcoming, error):
+    with pytest.raises(ValueError, match=error):
+        render(tags, logs, upcoming)
