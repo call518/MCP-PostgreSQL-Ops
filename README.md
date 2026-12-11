@@ -941,6 +941,7 @@ Send these requests in order to run a routine review.
   - "Monitor checkpoint scheduling patterns."
   - "Check buffer allocation and fsync performance."
   - "Monitor checkpoint scheduling vs requested ratios."
+  - 🔄 **Output change (3.5.5+)**: On PostgreSQL 17+, the checkpoint columns of the `Background Writer (PG17+)` row are `NULL` instead of `0`, because they do not apply to the background writer.
 - **get_user_functions_stats**
   - "Analyze user-defined function performance."
   - "Show function call counts and execution times."
