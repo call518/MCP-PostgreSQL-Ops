@@ -2995,8 +2995,8 @@ async def get_bgwriter_stats() -> str:
                 slru_written as slru_buffers_written"""
 
                 bgwriter_extra_null_cols = """,
-                0 as completed_checkpoints,
-                0 as slru_buffers_written"""
+                NULL as completed_checkpoints,
+                NULL as slru_buffers_written"""
 
             query = f"""
             SELECT
@@ -3016,15 +3016,16 @@ async def get_bgwriter_stats() -> str:
                 stats_reset as stats_reset_time
             FROM pg_stat_checkpointer
             UNION ALL
+            -- Checkpoint columns do not apply to the background writer: NULL, not 0
             SELECT
                 'Background Writer (PG17+)' as component,
-                0 as scheduled_checkpoints,
-                0 as requested_checkpoints,
-                0 as total_checkpoints,
-                0 as scheduled_checkpoint_ratio_percent,
-                0 as checkpoint_write_time_ms,
-                0 as checkpoint_sync_time_ms,
-                0 as total_checkpoint_time_ms,
+                NULL as scheduled_checkpoints,
+                NULL as requested_checkpoints,
+                NULL as total_checkpoints,
+                NULL as scheduled_checkpoint_ratio_percent,
+                NULL as checkpoint_write_time_ms,
+                NULL as checkpoint_sync_time_ms,
+                NULL as total_checkpoint_time_ms,
                 buffers_clean as buffers_written{bgwriter_extra_null_cols},
                 stats_reset as stats_reset_time
             FROM pg_stat_bgwriter
