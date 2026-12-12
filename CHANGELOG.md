@@ -4,6 +4,13 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [3.5.6](https://github.com/call518/MCP-PostgreSQL-Ops/compare/3.5.5...3.5.6) - 2026-12-12
+
+- Fix LICENSE ([c76c206](https://github.com/call518/MCP-PostgreSQL-Ops/commit/c76c206486430524114c26c9994b82413c0efa1a))
+- chore(release): add the upcoming version to CHANGELOG.md before tagging ([a82390c](https://github.com/call518/MCP-PostgreSQL-Ops/commit/a82390c10fea5f862793c01e17a1b24324a0cefe))
+- chore(release): add CHANGELOG.md generated from release tags ([70feed2](https://github.com/call518/MCP-PostgreSQL-Ops/commit/70feed22bb81ff0874c3599120e83611981085da))
+- chore(release): list commits newest first with UTC author dates ([8a9b76a](https://github.com/call518/MCP-PostgreSQL-Ops/commit/8a9b76a5abcc042d2c0fdd5826b07687c37f0431))
+
 ## [3.5.5](https://github.com/call518/MCP-PostgreSQL-Ops/compare/3.5.4...3.5.5) - 2026-12-11
 
 - fix(tools): show NULL, not 0, for bgwriter checkpoint columns on PG 17+ ([017a2c1](https://github.com/call518/MCP-PostgreSQL-Ops/commit/017a2c13d52ef840a762ee885bf8337ed74207b4))
