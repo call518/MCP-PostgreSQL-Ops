@@ -956,6 +956,9 @@ class TestStandby:
             assert "written_lsn: None" not in receiver, result
 
     async def test_primary_lists_its_standby(self, monkeypatch, major):
+        standby_port = _port(major, "standby")
+        if not is_pg_available(standby_port):
+            pytest.skip(f"PG{major} standby not available on port {standby_port}")
         _use_server(monkeypatch, major, "primary")
         result = await _call(get_replication_status)
         assert_tool_result(result, "get_replication_status")
