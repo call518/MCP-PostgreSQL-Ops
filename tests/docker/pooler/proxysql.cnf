@@ -1,0 +1,20 @@
+# ProxySQL in front of the pg18 test service (PostgreSQL protocol, port 6133).
+# Test-only settings: the credentials are the test stack's. The backend
+# monitor is off because the test stack has no monitor user.
+datadir="/var/lib/proxysql"
+
+pgsql_variables=
+{
+    interfaces="0.0.0.0:6133"
+    monitor_enabled=false
+}
+
+pgsql_servers=
+(
+    { address="pg18", port=5432, hostgroup=0, max_connections=20 }
+)
+
+pgsql_users=
+(
+    { username="postgres", password="testpass", default_hostgroup=0 }
+)

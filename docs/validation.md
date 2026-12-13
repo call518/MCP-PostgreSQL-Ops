@@ -3,6 +3,70 @@
 Records of checks actually run against this repository. Each entry states what
 was verified and what was not.
 
+## 2026-12-13: Tools through PgBouncer, Pgpool-II and ProxySQL (local tests)
+
+- **Base commit**: `0c3f86a`, with the uncommitted changes below
+- **Environment**: Python 3.12.11 via `uv`, asyncpg 0.30.0, Docker image
+  `postgres:18-alpine` (18.6); PgBouncer and Pgpool-II built from `alpine:3.22`
+  with the Alpine packages `pgbouncer` 1.24.0-r0 and `pgpool` 4.6.8-r0; ProxySQL
+  image `proxysql/proxysql:3.0.13` (3.0.13-613-ge49994f)
+- **Changes under test** (tests and test stack only; no server code changed):
+  - `tests/docker/docker-compose.pooler.yml` and `tests/docker/pooler/`: PgBouncer
+    (`pool_mode = transaction`, port 6432, SCRAM-SHA-256), Pgpool-II (raw mode
+    with connection cache, port 9999, SCRAM-SHA-256) and ProxySQL (one hostgroup,
+    backend monitor off, port 6133) in front of the `pg18` service.
+  - `tests/test_poolers.py`: every registered tool with its required arguments,
+    a table under ACCESS EXCLUSIVE held by another client of the same pooler, and
+    `SHOW lock_timeout` from new clients after tool calls. Each pooler is skipped
+    unless `MCP_TEST_PGBOUNCER_PORT`, `MCP_TEST_PGPOOL_PORT` or
+    `MCP_TEST_PROXYSQL_PORT` is set.
+
+Commands and results:
+
+```bash
+docker compose -f tests/docker/docker-compose.test.yml \
+  -f tests/docker/docker-compose.pooler.yml up -d --wait \
+  pg18 pgbouncer pgpool proxysql
+MCP_TEST_PGBOUNCER_PORT=6432 MCP_TEST_PGPOOL_PORT=9999 MCP_TEST_PROXYSQL_PORT=6133 \
+  uv run pytest tests/test_poolers.py -q
+# 120 passed
+uv run pytest tests --ignore=tests/test_tools_integration.py -q
+# 281 passed, 122 skipped (120 of them are test_poolers.py without the variables)
+```
+
+Observed through each pooler:
+
+| Check | PgBouncer (transaction) | Pgpool-II (raw) | ProxySQL |
+|---|---|---|---|
+| All 37 tools | no error results except the expected `pg_stat_monitor` not installed | same | same |
+| `get_table_size_info` with a locked table | `locked` with estimate, under 2 s | same | same |
+| `get_table_schema_info` on the locked table | `LockWaitTimeoutError` after two 2 s waits | same | same |
+| `lock_timeout` as a startup parameter | rejected: `unsupported startup parameter: lock_timeout` | accepted | accepted, but `SHOW lock_timeout` returns `0` |
+| `SHOW lock_timeout` in later clients after tool calls | `0` | `0` | `0` |
+| A session `SET lock_timeout` by one client | seen as `2s` by 8 of 8 later clients | reset by `DISCARD ALL` on disconnect | not seen by other clients; its server connection is `0` again when reused |
+
+The last two rows are why `SET LOCAL` is needed: a startup parameter is
+rejected by PgBouncer and dropped by ProxySQL, and under PgBouncer transaction
+pooling a session setting stays on the server connection and reaches other
+clients. The earlier entry's note that poolers reject unknown startup
+parameters holds for PgBouncer only. A mutation that adds a session `SET`
+before each query makes `test_lock_timeout_does_not_reach_other_clients[pgbouncer]`
+fail (`'2s' == '0'`); the Pgpool-II case passes with it, as the row above shows.
+
+ProxySQL answers a query that starts with `select pg_backend_pid()` itself, with
+a value asyncpg cannot decode (`insufficient data in buffer`); when such a query
+has more columns, the row has one column (`ProtocolError`). `pg_backend_pid()`
+elsewhere in a query reaches PostgreSQL and returns the real backend PID. The
+server's queries use it only in `WHERE` clauses and subqueries.
+
+Not verified:
+
+- PgBouncer session or statement pooling, Pgpool-II streaming-replication mode
+  with load balancing, ProxySQL query rules, read/write split and backend
+  monitor, RDS Proxy, and other poolers.
+- Pooler tests in CI (the CI command runs them skipped).
+- Lint (`ruff` is not installed in the project environment).
+
 ## 2026-12-13: PostgreSQL 18 review fixes: lock-safe sizes, extension versions, relationships (local tests)
 
 - **Base commit**: `a260ad2`, with the uncommitted changes below

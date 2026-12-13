@@ -1326,6 +1326,18 @@ To run the integration tests without Docker, start PostgreSQL yourself on one or
 MCP_TEST_SKIP_DOCKER=1 uv run pytest tests/test_tools_integration.py -k PG16 -v
 ```
 
+`tests/test_poolers.py` runs every tool through connection poolers in front of PostgreSQL 18: PgBouncer in transaction pooling mode (port 6432) and Pgpool-II in raw mode (port 9999), both built from `alpine:3.22` with the Alpine packages, and ProxySQL 3.0 (image `proxysql/proxysql:3.0.13`, port 6133). It is not started automatically; start the poolers, set the port variable of each pooler to test (a pooler without its variable is skipped), and stop the stack with both files:
+
+```bash
+docker compose -f tests/docker/docker-compose.test.yml \
+  -f tests/docker/docker-compose.pooler.yml up -d --wait \
+  pg18 pgbouncer pgpool proxysql
+MCP_TEST_PGBOUNCER_PORT=6432 MCP_TEST_PGPOOL_PORT=9999 MCP_TEST_PROXYSQL_PORT=6133 \
+  uv run pytest tests/test_poolers.py -v
+docker compose -f tests/docker/docker-compose.test.yml \
+  -f tests/docker/docker-compose.pooler.yml down -v
+```
+
 ### Version Compatibility Testing
 
 The MCP server automatically adapts to PostgreSQL versions 12-18. To test across versions:
