@@ -18,6 +18,7 @@ Meaning of numbers
 - Most pg_stat_* values are cumulative since the last statistics reset or server start, not per-interval rates. Say so when presenting counts or totals; do not treat them as current load.
 - Active sessions, locks, running VACUUM operations, and async I/O are point-in-time snapshots.
 - Bloat figures are estimates from dead-tuple statistics, not measured on-disk free space.
+- Table sizes come in pairs: the measured size and an estimate (*_estimated or "est.") from pg_class.relpages, which lags until the next VACUUM/ANALYZE. A measured size of "locked" was skipped because another session holds or waits for an ACCESS EXCLUSIVE lock on the table or its indexes; totals state how many locked tables they exclude.
 - Keep units as returned (ms, bytes, pretty sizes). Do not compare cache hit ratios across databases without noting their activity volumes.
 - A missing column on an older PostgreSQL version is "not available on this version", not zero.
 

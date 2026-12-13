@@ -92,12 +92,6 @@ class TestPostgreSQLVersionProperties:
     @pytest.mark.parametrize("major,expected", [
         (12, False), (16, False), (17, True), (18, True),
     ])
-    def test_has_pg_stat_statements_v17(self, major, expected):
-        assert PostgreSQLVersion(major, 0, 0).has_pg_stat_statements_v17 is expected
-
-    @pytest.mark.parametrize("major,expected", [
-        (12, False), (16, False), (17, True), (18, True),
-    ])
     def test_has_pg_wait_events(self, major, expected):
         assert PostgreSQLVersion(major, 0, 0).has_pg_wait_events is expected
 
@@ -143,12 +137,6 @@ class TestPostgreSQLVersionProperties:
     ])
     def test_has_checkpointer_v18(self, major, expected):
         assert PostgreSQLVersion(major, 0, 0).has_checkpointer_v18 is expected
-
-    @pytest.mark.parametrize("major,expected", [
-        (12, False), (17, False), (18, True),
-    ])
-    def test_has_pg_stat_statements_v18(self, major, expected):
-        assert PostgreSQLVersion(major, 0, 0).has_pg_stat_statements_v18 is expected
 
 
 class TestVersionComparison:
@@ -207,43 +195,69 @@ class TestVersionComparison:
         assert not (PostgreSQLVersion(17, 0, 0) == 16)
 
 
+async def _mock_pss_query(ext_version):
+    """Build the pg_stat_statements query with the installed extension version mocked."""
+    with patch("mcp_postgresql_ops.version_compat.get_extension_version",
+               new_callable=AsyncMock, return_value=ext_version) as mock:
+        query = await get_pg_stat_statements_query("somedb")
+    mock.assert_awaited_once_with("pg_stat_statements", "somedb")
+    return query
+
+
+# Default pg_stat_statements version of each server major (PG 12-18).
+PSS_VERSIONS = ["1.7", "1.8", "1.9", "1.10", "1.10", "1.11", "1.12"]
+
+
 class TestPgStatStatementsQueryGeneration:
-    """Test that get_pg_stat_statements_query produces valid SQL for all versions."""
+    """Columns follow the installed extension version, not the server version."""
 
-    @pytest.mark.parametrize("major", [12, 13, 14, 15, 16, 17, 18])
-    async def test_no_trailing_comma_before_from(self, major):
-        query = await _mock_version_call(get_pg_stat_statements_query, major)
+    @pytest.mark.parametrize("ext_version", PSS_VERSIONS)
+    async def test_no_trailing_comma_before_from(self, ext_version):
+        query = await _mock_pss_query(ext_version)
         assert not TRAILING_COMMA_PATTERN.search(query), \
-            f"PG{major}: trailing comma before FROM in pg_stat_statements query"
+            f"{ext_version}: trailing comma before FROM in pg_stat_statements query"
 
-    @pytest.mark.parametrize("major", [12, 13, 14, 15, 16, 17, 18])
-    async def test_has_block_io_timing_columns(self, major):
-        query = await _mock_version_call(get_pg_stat_statements_query, major)
+    @pytest.mark.parametrize("ext_version", PSS_VERSIONS)
+    async def test_has_block_io_timing_columns(self, ext_version):
+        query = await _mock_pss_query(ext_version)
         assert "blk_read_time" in query or "shared_blk_read_time" in query, \
-            f"PG{major}: missing block I/O timing columns"
+            f"{ext_version}: missing block I/O timing columns"
 
-    @pytest.mark.parametrize("major", [12, 13, 14, 15, 16, 17, 18])
-    async def test_has_exec_time_columns(self, major):
-        query = await _mock_version_call(get_pg_stat_statements_query, major)
+    @pytest.mark.parametrize("ext_version", PSS_VERSIONS)
+    async def test_has_exec_time_columns(self, ext_version):
+        query = await _mock_pss_query(ext_version)
         assert "total_exec_time" in query, \
-            f"PG{major}: missing total_exec_time (or alias)"
+            f"{ext_version}: missing total_exec_time (or alias)"
 
-    async def test_pg17_has_stats_since(self):
-        query = await _mock_version_call(get_pg_stat_statements_query, 17)
+    @pytest.mark.parametrize("ext_version,renamed", [("1.7", True), ("1.8", False)])
+    async def test_exec_time_columns_from_1_8(self, ext_version, renamed):
+        query = await _mock_pss_query(ext_version)
+        assert ("total_time as total_exec_time" in query) is renamed
+
+    @pytest.mark.parametrize("ext_version,present", [("1.10", False), ("1.11", True), ("1.12", True)])
+    async def test_stats_since_from_1_11(self, ext_version, present):
+        query = await _mock_pss_query(ext_version)
+        assert ("stats_since" in query) is present
+        assert ("blk_read_time as shared_blk_read_time" in query) is not present
+
+    @pytest.mark.parametrize("ext_version,present", [("1.10", False), ("1.11", False), ("1.12", True)])
+    async def test_parallel_workers_from_1_12(self, ext_version, present):
+        query = await _mock_pss_query(ext_version)
+        assert ("parallel_workers_to_launch" in query) is present
+        assert ("parallel_workers_launched" in query) is present
+        assert ("wal_buffers_full" in query) is present
+
+    async def test_old_extension_on_new_server_uses_extension_columns(self):
+        # PG 18 after pg_upgrade from 17 keeps 1.11 until ALTER EXTENSION ... UPDATE
+        with patch("mcp_postgresql_ops.version_compat.get_postgresql_version",
+                   new_callable=AsyncMock, return_value=PostgreSQLVersion(18, 0, 0)):
+            query = await _mock_pss_query("1.11")
+        assert "parallel_workers_to_launch" not in query
         assert "stats_since" in query
 
-    async def test_pg18_has_parallel_workers(self):
-        query = await _mock_version_call(get_pg_stat_statements_query, 18)
-        assert "parallel_workers_to_launch" in query
-        assert "parallel_workers_launched" in query
-
-    async def test_pg12_no_parallel_workers(self):
-        query = await _mock_version_call(get_pg_stat_statements_query, 12)
-        assert "parallel_workers" not in query
-
-    async def test_pg16_no_stats_since(self):
-        query = await _mock_version_call(get_pg_stat_statements_query, 16)
-        assert "stats_since" not in query
+    async def test_extension_not_installed_raises(self):
+        with pytest.raises(RuntimeError, match="not installed"):
+            await _mock_pss_query(None)
 
 
 class TestVersionAwareQueriesSQL:

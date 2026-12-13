@@ -17,6 +17,114 @@ POSTGRES_CONFIG = {
     "database": os.getenv("POSTGRES_DB", "postgres"),
 }
 
+# Longest wait for a lock before a query fails, and how often a query that hit
+# it is run. Size columns skip tables another session locks (see
+# LOCKED_TABLE_OIDS_SQL), so the timeout only catches a lock taken in between.
+LOCK_TIMEOUT = "2s"
+LOCK_TIMEOUT_ATTEMPTS = 2
+
+# Size functions take ACCESS SHARE locks on the table, its TOAST table and the
+# indexes of both, so they wait behind an ACCESS EXCLUSIVE lock (VACUUM FULL,
+# ALTER TABLE, REINDEX, ...) that is held or queued. This uncorrelated subquery
+# lists the tables in that state; used as `oid IN (...)`, PostgreSQL evaluates it
+# once per query (hashed subplan).
+# pid IS DISTINCT FROM also covers prepared transactions, whose locks have no pid.
+LOCKED_TABLE_OIDS_SQL = """(
+    WITH ael AS (
+        SELECT lk_l.relation
+        FROM pg_locks lk_l
+        WHERE lk_l.locktype = 'relation'
+          AND lk_l.mode = 'AccessExclusiveLock'
+          AND lk_l.pid IS DISTINCT FROM pg_backend_pid()
+          AND lk_l.database = (SELECT lk_d.oid FROM pg_database lk_d WHERE lk_d.datname = current_database())
+    ), rel AS (
+        SELECT ael.relation AS oid FROM ael
+        UNION
+        SELECT lk_i.indrelid FROM pg_index lk_i JOIN ael ON ael.relation = lk_i.indexrelid
+    )
+    SELECT rel.oid FROM rel
+    UNION
+    SELECT lk_c.oid FROM pg_class lk_c JOIN rel ON rel.oid = lk_c.reltoastrelid
+)"""
+
+# Size kind -> size function. "table" is the main fork only, "indexes" the
+# table's indexes, "total" adds the TOAST table, all indexes and the FSM/VM forks.
+SIZE_FUNCTIONS = {
+    "table": "pg_relation_size",
+    "indexes": "pg_indexes_size",
+    "total": "pg_total_relation_size",
+}
+
+_BLOCK_SIZE_SQL = "current_setting('block_size')::bigint"
+
+
+def size_bytes_sql(oid_expr: str, kind: str) -> str:
+    """SQL for the measured size in bytes, or NULL when the table is locked."""
+    return (
+        f"(CASE WHEN {oid_expr} IN {LOCKED_TABLE_OIDS_SQL} THEN NULL "
+        f"ELSE {SIZE_FUNCTIONS[kind]}({oid_expr}) END)"
+    )
+
+
+def estimated_size_bytes_sql(oid_expr: str, kind: str) -> str:
+    """SQL for the size estimated from pg_class.relpages, without locks or file access.
+
+    relpages is updated by VACUUM, ANALYZE and CREATE INDEX, so the estimate lags
+    behind later growth, and it does not count the FSM and VM forks.
+    """
+    # Aliases start with est_ so they cannot shadow the caller's oid_expr (e.g. c.oid)
+    if kind == "table":
+        pages = f"(SELECT est_c.relpages FROM pg_class est_c WHERE est_c.oid = {oid_expr})"
+    elif kind == "indexes":
+        pages = (
+            "(SELECT COALESCE(SUM(est_c.relpages), 0) FROM pg_index est_i "
+            f"JOIN pg_class est_c ON est_c.oid = est_i.indexrelid WHERE est_i.indrelid = {oid_expr})"
+        )
+    else:
+        toast = f"(SELECT est_t.reltoastrelid FROM pg_class est_t WHERE est_t.oid = {oid_expr})"
+        pages = (
+            "(SELECT COALESCE(SUM(est_c.relpages), 0) FROM pg_class est_c WHERE est_c.oid IN ("
+            f"SELECT {oid_expr} UNION ALL SELECT {toast} "
+            "UNION ALL SELECT est_i.indexrelid FROM pg_index est_i "
+            f"WHERE est_i.indrelid IN ({oid_expr}, {toast})))"
+        )
+    return f"({pages}::bigint * {_BLOCK_SIZE_SQL})"
+
+
+def size_pretty_sql(oid_expr: str, kind: str) -> str:
+    """SQL for the measured size as pretty text, or 'locked' when the table is locked."""
+    return (
+        f"(CASE WHEN {oid_expr} IN {LOCKED_TABLE_OIDS_SQL} THEN 'locked' "
+        f"ELSE pg_size_pretty({SIZE_FUNCTIONS[kind]}({oid_expr})) END)"
+    )
+
+
+def estimated_size_pretty_sql(oid_expr: str, kind: str) -> str:
+    """SQL for the relpages-based size estimate as pretty text."""
+    return f"pg_size_pretty({estimated_size_bytes_sql(oid_expr, kind)})"
+
+
+def size_with_estimate_sql(oid_expr: str, kind: str) -> str:
+    """SQL for one text cell with both values, e.g. '78 MB (est. 75 MB)'."""
+    return (
+        f"({size_pretty_sql(oid_expr, kind)} || ' (est. ' || "
+        f"{estimated_size_pretty_sql(oid_expr, kind)} || ')')"
+    )
+
+
+def size_sum_pretty_sql(oid_expr: str, kind: str) -> str:
+    """Aggregate SQL: measured sizes summed as pretty text, naming the locked tables left out."""
+    locked = f"COUNT(*) FILTER (WHERE {oid_expr} IN {LOCKED_TABLE_OIDS_SQL})"
+    return (
+        f"(COALESCE(pg_size_pretty(SUM({size_bytes_sql(oid_expr, kind)})), '0 bytes') || "
+        f"CASE WHEN {locked} > 0 THEN ' (' || {locked} || ' locked tables excluded)' ELSE '' END)"
+    )
+
+
+def estimated_size_sum_pretty_sql(oid_expr: str, kind: str) -> str:
+    """Aggregate SQL: relpages-based estimates summed as pretty text."""
+    return f"pg_size_pretty(SUM({estimated_size_bytes_sql(oid_expr, kind)}))"
+
 
 async def get_current_database_name(database: str = None) -> str:
     """Get the name of the currently connected database.
@@ -55,9 +163,25 @@ async def get_db_connection(database: str = None) -> asyncpg.Connection:
         raise
 
 
+class LockWaitTimeoutError(RuntimeError):
+    """A query hit lock_timeout on every attempt."""
+
+
+async def _rollback_after_error(conn: asyncpg.Connection) -> None:
+    """End the failed transaction; a failed rollback must not hide the query error."""
+    try:
+        await conn.execute("ROLLBACK")
+    except Exception as e:
+        logger.debug(f"Rollback after a failed query also failed: {e}")
+
+
 async def execute_query(query: str, params: Optional[List] = None, database: str = None) -> List[Dict[str, Any]]:
     """Execute query and return results.
-    
+
+    The query runs in a transaction with ``lock_timeout`` set to LOCK_TIMEOUT, so
+    it never waits indefinitely for a lock another session holds. A lock timeout
+    is retried once; a second one raises LockWaitTimeoutError.
+
     Args:
         query: SQL query to execute
         params: Query parameters
@@ -66,11 +190,29 @@ async def execute_query(query: str, params: Optional[List] = None, database: str
     conn = None
     try:
         conn = await get_db_connection(database)
-        if params:
-            rows = await conn.fetch(query, *params)
-        else:
-            rows = await conn.fetch(query)
-        
+        for attempt in range(1, LOCK_TIMEOUT_ATTEMPTS + 1):
+            # SET LOCAL instead of a startup parameter or a session SET: poolers such
+            # as PgBouncer reject unknown startup parameters, and in transaction
+            # pooling mode a session setting would leak to other clients.
+            await conn.execute(f"BEGIN; SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
+            try:
+                rows = await conn.fetch(query, *(params or []))
+            except asyncpg.exceptions.LockNotAvailableError as e:
+                await _rollback_after_error(conn)
+                if attempt == LOCK_TIMEOUT_ATTEMPTS:
+                    raise LockWaitTimeoutError(
+                        f"lock wait exceeded {LOCK_TIMEOUT} in {LOCK_TIMEOUT_ATTEMPTS} attempts: another "
+                        "session holds or waits for a conflicting lock on a relation this query reads "
+                        "(see get_lock_monitoring)"
+                    ) from e
+                logger.warning(f"Lock wait exceeded {LOCK_TIMEOUT}; retrying the query once")
+                continue
+            except Exception:
+                await _rollback_after_error(conn)
+                raise
+            await conn.execute("COMMIT")
+            break
+
         # Convert Record to Dict
         result = []
         for row in rows:
@@ -187,14 +329,23 @@ async def get_server_version() -> str:
         return f"Error: {e}"
 
 
-async def check_extension_exists(extension_name: str) -> bool:
-    """Check if extension is installed."""
-    try:
-        query = "SELECT 1 FROM pg_extension WHERE extname = $1"
-        result = await execute_single_query(query, [extension_name])
-        return result is not None
-    except Exception:
-        return False
+async def get_extension_version(extension_name: str, database: str = None) -> Optional[str]:
+    """Return the installed version of an extension in a database, or None if not installed.
+
+    Extensions are installed per database, so check the database that will be queried.
+    Query failures are raised, not reported as "not installed".
+    """
+    query = "SELECT extversion FROM pg_extension WHERE extname = $1"
+    result = await execute_single_query(query, [extension_name], database=database)
+    return result["extversion"] if result else None
+
+
+async def check_extension_exists(extension_name: str, database: str = None) -> bool:
+    """Check if an extension is installed in a database (default database if omitted).
+
+    Query failures are raised, not reported as "not installed".
+    """
+    return await get_extension_version(extension_name, database) is not None
 
 
 # pg_stat_statements related functions

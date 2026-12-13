@@ -56,11 +56,17 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("docker_compose_pg")]
 
 
 def assert_tool_result(result, tool_name):
-    """Common assertions for all tool results."""
+    """Common assertions for all tool results.
+
+    Tools catch exceptions and return them as text, so a failed query must be
+    detected in the output: an "Error" result or a failed optional section.
+    """
     assert isinstance(result, str), f"{tool_name} did not return a string"
     assert len(result) > 0, f"{tool_name} returned empty string"
     # Should not contain Python tracebacks
     assert "Traceback" not in result, f"{tool_name} returned a traceback: {result[:500]}"
+    assert not result.startswith("Error"), f"{tool_name} failed: {result[:500]}"
+    assert "query failed:" not in result, f"{tool_name} had a failed section: {result[:500]}"
 
 
 FK_SCOPE_DDL = """
@@ -165,9 +171,9 @@ class TestCoreTools:
         assert_tool_result(result, "get_pg_stat_statements_top_queries")
 
     async def test_get_pg_stat_monitor(self, setup_env):
-        # pg_stat_monitor extension may not be installed — that's OK
+        # The test images do not ship pg_stat_monitor: the tool must say so
         result = await get_pg_stat_monitor_recent_queries(limit=5)
-        assert_tool_result(result, "get_pg_stat_monitor_recent_queries")
+        assert result == "Error: pg_stat_monitor extension is not installed in the default database", result
 
     async def test_get_database_size_info(self, setup_env):
         result = await get_database_size_info()
@@ -440,3 +446,344 @@ class TestVersionSpecificFeatures:
             assert "Checkpointer View" in result
         if major >= 16:
             assert "pg_stat_io" in result
+
+
+# ============================================================
+# Shared helpers for scenario tests
+# ============================================================
+
+import asyncio  # noqa: E402
+
+import asyncpg  # noqa: E402
+
+import mcp_postgresql_ops.functions as _functions  # noqa: E402
+
+# A tool must answer within this many seconds even while tables are locked
+TOOL_DEADLINE_SEC = 15
+
+
+async def _connect(**overrides):
+    return await asyncpg.connect(**{**_functions.POSTGRES_CONFIG, **overrides})
+
+
+async def _call(tool, **kwargs):
+    return await asyncio.wait_for(tool(**kwargs), TOOL_DEADLINE_SEC)
+
+
+def _row(result, *cells):
+    """Return the output lines that contain the cells in order, joined by ' | '."""
+    needle = " | ".join(cells)
+    return [line for line in result.splitlines() if needle in line]
+
+
+# ============================================================
+# Sizes: measured by OID, estimated from relpages, never waiting on locks
+# ============================================================
+
+LOCK_DDL = """
+DROP SCHEMA IF EXISTS lockchk CASCADE;
+CREATE SCHEMA lockchk;
+CREATE TABLE lockchk.held (id int PRIMARY KEY, v text);
+CREATE TABLE lockchk.queued (id int PRIMARY KEY, v text);
+CREATE TABLE lockchk.idx_locked (id int PRIMARY KEY, v text);
+CREATE TABLE lockchk.free (id int PRIMARY KEY, v text);
+INSERT INTO lockchk.held SELECT g, repeat('x', 100) FROM generate_series(1, 2000) g;
+INSERT INTO lockchk.queued SELECT g, repeat('x', 100) FROM generate_series(1, 2000) g;
+INSERT INTO lockchk.idx_locked SELECT g, repeat('x', 100) FROM generate_series(1, 2000) g;
+INSERT INTO lockchk.free SELECT g, repeat('x', 100) FROM generate_series(1, 2000) g;
+DELETE FROM lockchk.held WHERE id % 2 = 0;
+DELETE FROM lockchk.free WHERE id % 2 = 0;
+ANALYZE lockchk.held, lockchk.queued, lockchk.idx_locked, lockchk.free;
+"""
+
+
+class TestSizesWithLocks:
+    """A table that another session holds or waits for ACCESS EXCLUSIVE on is
+    reported as 'locked' with its estimate, instead of making the tool wait."""
+
+    @pytest.fixture
+    async def locked_tables(self, setup_env):
+        admin = await _connect()
+        await admin.execute(LOCK_DDL)
+        holder, reader, waiter, reindexer = [await _connect() for _ in range(4)]
+        waiting = None
+        try:
+            # held: ACCESS EXCLUSIVE granted (VACUUM FULL, ALTER TABLE, ...)
+            await holder.execute("BEGIN; LOCK TABLE lockchk.held IN ACCESS EXCLUSIVE MODE")
+            # idx_locked: only its index is locked (REINDEX INDEX)
+            await reindexer.execute("BEGIN; REINDEX INDEX lockchk.idx_locked_pkey")
+            # queued: ACCESS EXCLUSIVE waiting behind a reader; a size call would queue behind it
+            await reader.execute("BEGIN; SELECT count(*) FROM lockchk.queued")
+            waiting = asyncio.create_task(
+                waiter.execute("BEGIN; LOCK TABLE lockchk.queued IN ACCESS EXCLUSIVE MODE"))
+            for _ in range(50):
+                if await admin.fetchval(
+                    "SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = 'lockchk.queued'::regclass"
+                ):
+                    break
+                await asyncio.sleep(0.1)
+            else:
+                pytest.fail("ACCESS EXCLUSIVE request on lockchk.queued never queued")
+            yield
+        finally:
+            for conn in (holder, reindexer, reader):
+                await conn.close()
+            if waiting is not None:
+                await asyncio.wait_for(waiting, 10)
+            await waiter.close()
+            await admin.execute("DROP SCHEMA lockchk CASCADE")
+            await admin.close()
+
+    async def test_table_size_info_marks_locked_tables(self, locked_tables):
+        result = await _call(get_table_size_info, schema_name="lockchk")
+        assert_tool_result(result, "get_table_size_info")
+        for table in ("held", "queued", "idx_locked"):
+            rows = _row(result, "lockchk", table)
+            assert rows and " | locked | " in rows[0], result
+        free = _row(result, "lockchk", "free")
+        assert free and "locked" not in free[0], result
+        assert "3 locked tables excluded" in result, result
+
+    async def test_table_list_marks_locked_table(self, locked_tables):
+        result = await _call(get_table_list)
+        assert_tool_result(result, "get_table_list")
+        assert _row(result, "lockchk", "held", "postgres", "locked"), result
+
+    async def test_schema_info_totals_count_locked_tables(self, locked_tables):
+        result = await _call(get_database_schema_info, database_name="testdb", schema_name="lockchk")
+        assert_tool_result(result, "get_database_schema_info")
+        assert "3 locked tables excluded" in result, result
+        assert _row(result, "lockchk.held", "TABLE", "locked (est. "), result
+
+    @pytest.mark.parametrize("tool_name,kwargs", [
+        ("get_database_schema_info", {"database_name": "testdb"}),
+        ("get_table_schema_info", {"database_name": "testdb", "schema_name": "lockchk"}),
+        ("get_table_bloat_analysis", {"schema_name": "lockchk", "min_dead_tuples": 0}),
+        ("get_database_bloat_overview", {}),
+        ("get_autovacuum_status", {"schema_name": "lockchk"}),
+        ("get_autovacuum_activity", {"schema_name": "lockchk"}),
+        ("get_vacuum_effectiveness_analysis", {"schema_name": "lockchk"}),
+    ])
+    async def test_size_tools_answer_while_locked(self, locked_tables, tool_name, kwargs):
+        result = await _call(_fn(tool_name), **kwargs)
+        assert_tool_result(result, tool_name)
+
+
+    async def test_schema_info_of_locked_table_fails_fast(self, locked_tables):
+        # Column defaults are deparsed with pg_get_expr(), which locks the table, so
+        # this one cannot skip the lock: it must fail within the lock timeouts, not hang.
+        result = await _call(get_table_schema_info, database_name="testdb", table_name="held", schema_name="lockchk")
+        assert result.startswith("Error"), result
+        assert "another session holds or waits for a conflicting lock" in result, result
+
+
+class TestSizesMatchCatalog:
+    """Measured sizes equal the size functions; estimates equal relpages * block_size."""
+
+    async def test_table_size_info_values(self, setup_env):
+        result = await get_table_size_info(schema_name="sales")
+        assert_tool_result(result, "get_table_size_info")
+        conn = await _connect()
+        try:
+            rows = await conn.fetch("""
+                SELECT c.relname,
+                    pg_size_pretty(pg_relation_size(c.oid)) AS t,
+                    pg_size_pretty(c.relpages::bigint * current_setting('block_size')::bigint) AS te,
+                    pg_size_pretty(pg_indexes_size(c.oid)) AS i,
+                    pg_size_pretty(pg_total_relation_size(c.oid)) AS tot
+                FROM pg_class c WHERE c.relnamespace = 'sales'::regnamespace AND c.relkind = 'r'
+            """)
+        finally:
+            await conn.close()
+        assert len(rows) == 3
+        for r in rows:
+            assert _row(result, "sales", r["relname"], r["t"], r["te"], r["i"]), (r, result)
+            assert f" | {r['tot']} | " in _row(result, "sales", r["relname"])[0], (r, result)
+
+
+class TestMonitoringRole:
+    """A pg_monitor role without USAGE on some schemas gets results, not errors."""
+
+    @pytest.fixture
+    async def monitor_role(self, setup_env, monkeypatch):
+        admin = await _connect()
+        await admin.execute("""
+            DROP SCHEMA IF EXISTS privchk CASCADE;
+            CREATE SCHEMA privchk;
+            CREATE TABLE privchk.secret (id int PRIMARY KEY);
+            DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcp_test_monitor') THEN
+                    CREATE ROLE mcp_test_monitor LOGIN PASSWORD 'monpass';
+                END IF;
+            END $$;
+            GRANT pg_monitor TO mcp_test_monitor;
+        """)
+        monkeypatch.setitem(_functions.POSTGRES_CONFIG, "user", "mcp_test_monitor")
+        monkeypatch.setitem(_functions.POSTGRES_CONFIG, "password", "monpass")
+        try:
+            yield
+        finally:
+            await admin.execute("DROP SCHEMA privchk CASCADE")
+            await admin.close()
+
+    @pytest.mark.parametrize("tool_name,kwargs", [
+        ("get_table_list", {}),
+        ("get_database_schema_info", {"database_name": "testdb"}),
+        ("get_database_schema_info", {"database_name": "testdb", "schema_name": "privchk"}),
+        ("get_table_relationships", {"database_name": "testdb", "table_name": "orders", "schema_name": "sales"}),
+        ("get_table_size_info", {"schema_name": "privchk"}),
+        ("get_table_bloat_analysis", {"min_dead_tuples": 0}),
+        ("get_database_bloat_overview", {}),
+        ("get_autovacuum_status", {}),
+        ("get_autovacuum_activity", {}),
+        ("get_vacuum_effectiveness_analysis", {}),
+    ])
+    async def test_tool_works_for_pg_monitor(self, monitor_role, tool_name, kwargs):
+        result = await _call(_fn(tool_name), **kwargs)
+        assert_tool_result(result, tool_name)
+
+    async def test_table_list_includes_schema_without_usage(self, monitor_role):
+        result = await get_table_list()
+        assert_tool_result(result, "get_table_list")
+        assert _row(result, "privchk", "secret"), result
+
+
+# ============================================================
+# Relationships: inheritance and constraints PostgreSQL does not check
+# ============================================================
+
+class TestInheritanceAndConstraintStatus:
+
+    @pytest.fixture
+    async def rel_schema(self, setup_env):
+        major, _ = setup_env
+        conn = await _connect()
+        ddl = """
+            DROP SCHEMA IF EXISTS relchk CASCADE;
+            CREATE SCHEMA relchk;
+            CREATE TABLE relchk.parent (id int PRIMARY KEY);
+            CREATE TABLE relchk.child (extra int) INHERITS (relchk.parent);
+            CREATE TABLE relchk.ref (id int, pid int);
+            ALTER TABLE relchk.ref ADD CONSTRAINT ref_nv FOREIGN KEY (pid) REFERENCES relchk.parent(id) NOT VALID;
+            ALTER TABLE relchk.ref ADD CONSTRAINT ck_nv CHECK (id > 0) NOT VALID;
+            ALTER TABLE relchk.ref ADD CONSTRAINT ck_ok CHECK (id < 1000000);
+        """
+        if major >= 18:
+            ddl += """
+            ALTER TABLE relchk.ref ADD CONSTRAINT ref_ne FOREIGN KEY (pid) REFERENCES relchk.parent(id) NOT ENFORCED;
+            ALTER TABLE relchk.ref ADD CONSTRAINT ck_ne CHECK (id < 0) NOT ENFORCED;
+            """
+        await conn.execute(ddl)
+        try:
+            yield major
+        finally:
+            await conn.execute("DROP SCHEMA relchk CASCADE")
+            await conn.close()
+
+    @pytest.mark.parametrize("table", ["child", "parent"])
+    async def test_inheritance_names_the_parent(self, rel_schema, table):
+        result = await get_table_relationships(
+            database_name="testdb", table_name=table, schema_name="relchk", relationship_type="inheritance")
+        assert_tool_result(result, "get_table_relationships")
+        assert _row(result, "INHERITANCE", "Relation: relchk.child", "INHERITS", "relchk.parent"), result
+        assert not _row(result, "FK_INBOUND"), result
+
+    async def test_fk_status_in_relationships(self, rel_schema):
+        result = await get_table_relationships(
+            database_name="testdb", table_name="ref", schema_name="relchk", relationship_type="foreign_keys")
+        assert_tool_result(result, "get_table_relationships")
+        assert _row(result, "FK: ref_nv", "OUTBOUND") and "| NOT VALID |" in _row(result, "FK: ref_nv")[0], result
+        if rel_schema >= 18:
+            assert "| NOT ENFORCED |" in _row(result, "FK: ref_ne")[0], result
+
+    async def test_constraint_status_in_schema_info(self, rel_schema):
+        result = await get_table_schema_info(database_name="testdb", table_name="ref", schema_name="relchk")
+        assert_tool_result(result, "get_table_schema_info")
+        assert _row(result, "CONSTRAINT", "ck_nv", "CHECK") and "| NOT VALID |" in _row(result, "ck_nv")[0], result
+        assert "NOT" not in _row(result, "CONSTRAINT", "ck_ok")[0], result
+        if rel_schema >= 18:
+            assert "| NOT ENFORCED |" in _row(result, "CONSTRAINT", "ck_ne")[0], result
+            assert "| NOT ENFORCED |" in _row(result, "CONSTRAINT", "ref_ne")[0], result
+
+
+# ============================================================
+# Running VACUUM: target table and progress from pg_stat_progress_vacuum
+# ============================================================
+
+class TestRunningVacuumProgress:
+
+    async def test_running_vacuum_shows_table_and_phase(self, setup_env):
+        admin = await _connect()
+        await admin.execute("""
+            DROP SCHEMA IF EXISTS vacchk CASCADE;
+            CREATE SCHEMA vacchk;
+            CREATE TABLE vacchk.v WITH (autovacuum_enabled = false) AS
+                SELECT g AS id, repeat('x', 100) AS p FROM generate_series(1, 60000) g;
+            DELETE FROM vacchk.v WHERE id % 2 = 0;
+        """)
+        vac = await _connect()
+        task = None
+        try:
+            await vac.execute("SET vacuum_cost_delay = 20; SET vacuum_cost_limit = 1")
+            task = asyncio.create_task(vac.execute("VACUUM vacchk.v"))
+            result = ""
+            for _ in range(50):
+                result = await get_running_vacuum_operations(database_name="testdb")
+                if "vacchk.v" in result:
+                    break
+                await asyncio.sleep(0.2)
+            assert_tool_result(result, "get_running_vacuum_operations")
+            # one operation prints as "key: value" lines, several as a table
+            if "target_table: " in result:
+                assert "operation_type: VACUUM" in result and "target_table: vacchk.v" in result, result
+                assert "phase: None" not in result, result
+            else:
+                row = _row(result, "VACUUM", "vacchk.v")
+                assert row and "| not started |" not in row[0], result
+        finally:
+            await admin.execute("SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE query = 'VACUUM vacchk.v'")
+            if task is not None:
+                try:
+                    await asyncio.wait_for(task, 10)
+                except asyncpg.exceptions.QueryCanceledError:
+                    pass  # cancelled while running; finishing first is also fine
+            await vac.close()
+            await admin.execute("DROP SCHEMA vacchk CASCADE")
+            await admin.close()
+
+
+# ============================================================
+# pg_stat_statements: columns follow the extension version in the target database
+# ============================================================
+
+# An extension version older than the server's default, as left by pg_upgrade
+OLD_PSS_VERSION = {12: "1.6", 13: "1.7", 14: "1.8", 15: "1.9", 16: "1.9", 17: "1.10", 18: "1.11"}
+
+
+class TestPgStatStatementsPerDatabase:
+
+    @pytest.fixture
+    async def extra_dbs(self, setup_env):
+        major, _ = setup_env
+        admin = await _connect()
+        for db in ("pss_old", "pss_none"):
+            await admin.execute(f"DROP DATABASE IF EXISTS {db}")
+            await admin.execute(f"CREATE DATABASE {db}")
+        old = await _connect(database="pss_old")
+        await old.execute(f"CREATE EXTENSION pg_stat_statements VERSION '{OLD_PSS_VERSION[major]}'")
+        await old.close()
+        try:
+            yield
+        finally:
+            for db in ("pss_old", "pss_none"):
+                await admin.execute(f"DROP DATABASE IF EXISTS {db}")
+            await admin.close()
+
+    async def test_old_extension_version_is_queried(self, extra_dbs):
+        result = await get_pg_stat_statements_top_queries(limit=3, database_name="pss_old")
+        assert_tool_result(result, "get_pg_stat_statements_top_queries")
+        assert "Top 3 Queries" in result, result
+
+    async def test_missing_extension_in_target_database(self, extra_dbs):
+        result = await get_pg_stat_statements_top_queries(limit=3, database_name="pss_none")
+        assert result == "Error: pg_stat_statements extension is not installed in database 'pss_none'", result

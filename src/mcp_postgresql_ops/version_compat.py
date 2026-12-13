@@ -8,7 +8,7 @@ import functools
 import re
 import logging
 from typing import Tuple, Optional
-from .functions import execute_single_query
+from .functions import execute_single_query, get_extension_version
 
 logger = logging.getLogger(__name__)
 
@@ -97,11 +97,6 @@ class PostgreSQLVersion:
         return self.major >= 17
 
     @property
-    def has_pg_stat_statements_v17(self) -> bool:
-        """Check if pg_stat_statements has stats_since, local_blk_read/write_time (17+)."""
-        return self.major >= 17
-
-    @property
     def has_pg_wait_events(self) -> bool:
         """Check if pg_wait_events view exists (17+)."""
         return self.major >= 17
@@ -139,11 +134,6 @@ class PostgreSQLVersion:
     @property
     def has_checkpointer_v18(self) -> bool:
         """Check if pg_stat_checkpointer has num_done and slru_written (18+)."""
-        return self.major >= 18
-
-    @property
-    def has_pg_stat_statements_v18(self) -> bool:
-        """Check if pg_stat_statements has parallel_workers_* and wal_buffers_full (18+)."""
         return self.major >= 18
 
 # Global version cache
@@ -413,35 +403,50 @@ class VersionAwareQueries:
             """
 
 
+def _parse_extension_version(ext_version: str) -> Tuple[int, ...]:
+    """Parse an extension version such as '1.12' into (1, 12) for comparison."""
+    return tuple(int(part) for part in ext_version.split("."))
+
+
 # Version-aware pg_stat_statements queries
 async def get_pg_stat_statements_query(database: str = None) -> str:
     """
-    Get version-compatible pg_stat_statements query.
-    
+    Get a pg_stat_statements query for the extension version installed in the database.
+
+    Columns follow the extension version, not the server version: after
+    pg_upgrade the extension keeps its old version until ALTER EXTENSION
+    pg_stat_statements UPDATE is run.
+
     Args:
-        database: Database to connect to for version detection
-        
+        database: Database whose pg_stat_statements is queried
+
     Returns:
-        SQL query string compatible with the database version
+        SQL query string compatible with the installed extension version
+
+    Raises:
+        RuntimeError: If pg_stat_statements is not installed in the database.
     """
-    version = await get_postgresql_version(database)
-    
+    ext_version = await get_extension_version("pg_stat_statements", database)
+    if ext_version is None:
+        raise RuntimeError("pg_stat_statements extension is not installed in this database")
+    ext = _parse_extension_version(ext_version)
+
     # Common base columns available in all versions
     base_columns = [
         "queryid", "query", "calls", "rows"
     ]
-    
+
     # Add version-specific timing columns
-    if version.has_pg_stat_statements_exec_time:
-        # PostgreSQL 13+: uses total_exec_time, mean_exec_time
+    if ext >= (1, 8):
+        # 1.8+ (PostgreSQL 13+): uses total_exec_time, mean_exec_time
         base_columns.extend([
             "total_exec_time", "mean_exec_time", "min_exec_time", "max_exec_time", "stddev_exec_time"
         ])
     else:
-        # PostgreSQL 12: uses total_time, mean_time
+        # Before 1.8: uses total_time, mean_time
         base_columns.extend([
-            "total_time as total_exec_time", "mean_time as mean_exec_time", 
-            "min_time as min_exec_time", "max_time as max_exec_time", 
+            "total_time as total_exec_time", "mean_time as mean_exec_time",
+            "min_time as min_exec_time", "max_time as max_exec_time",
             "stddev_time as stddev_exec_time"
         ])
         
@@ -453,22 +458,22 @@ async def get_pg_stat_statements_query(database: str = None) -> str:
     ])
 
     # Add version-specific I/O timing columns
-    if version.has_pg_stat_statements_v17:
-        # PG 17+: renamed timing columns and new stats_since
+    if ext >= (1, 11):
+        # 1.11+ (PG 17+): renamed timing columns and new stats_since
         base_columns.extend([
             "shared_blk_read_time", "shared_blk_write_time",
             "local_blk_read_time", "local_blk_write_time",
             "stats_since", "minmax_stats_since"
         ])
     else:
-        # PG 12-16: old column names (blk_read_time/blk_write_time)
+        # Before 1.11: old column names (blk_read_time/blk_write_time)
         base_columns.extend([
             "blk_read_time as shared_blk_read_time",
             "blk_write_time as shared_blk_write_time"
         ])
 
-    if version.has_pg_stat_statements_v18:
-        # PG 18+: parallel worker and WAL buffer stats
+    if ext >= (1, 12):
+        # 1.12+ (PG 18+): parallel worker and WAL buffer stats
         base_columns.extend([
             "parallel_workers_to_launch", "parallel_workers_launched",
             "wal_buffers_full"

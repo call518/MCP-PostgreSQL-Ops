@@ -39,6 +39,13 @@ from .functions import (
     get_pg_stat_monitor_data,
     sanitize_connection_info,
     get_current_database_name,
+    size_bytes_sql,
+    size_pretty_sql,
+    estimated_size_bytes_sql,
+    estimated_size_pretty_sql,
+    size_with_estimate_sql,
+    size_sum_pretty_sql,
+    estimated_size_sum_pretty_sql,
     POSTGRES_CONFIG
 )
 from .version_compat import (
@@ -622,7 +629,10 @@ async def get_table_list(database_name: Optional[str] = None) -> str:
     [Exact Functionality]:
     - Retrieve list of all tables in specified database
     - Display schema, owner, and size information for each table
-    - Distinguish table types (regular tables, views, etc.)
+    - size is measured on disk; size_estimated comes from pg_class.relpages
+      (updated by VACUUM/ANALYZE). size is 'locked' when another session holds or
+      waits for an ACCESS EXCLUSIVE lock on the table or one of its indexes,
+      so the tool does not wait
     
     [Required Use Cases]:
     - When user requests "table list", "table listing", "schema info", etc.
@@ -641,15 +651,19 @@ async def get_table_list(database_name: Optional[str] = None) -> str:
         Table-format information including table name, schema, owner, type, and size
     """
     try:
-        query = """
-        SELECT 
-            schemaname as schema_name,
-            tablename as table_name,
-            tableowner as owner,
-            pg_size_pretty(pg_total_relation_size(quote_ident(schemaname)||'.'||quote_ident(tablename))) as size
-        FROM pg_tables 
-        WHERE schemaname NOT IN ('information_schema', 'pg_catalog')
-        ORDER BY schemaname, tablename
+        # Sizes by OID: a name cast to regclass needs USAGE on the schema
+        query = f"""
+        SELECT
+            t.schemaname as schema_name,
+            t.tablename as table_name,
+            t.tableowner as owner,
+            {size_pretty_sql("c.oid", "total")} as size,
+            {estimated_size_pretty_sql("c.oid", "total")} as size_estimated
+        FROM pg_tables t
+        JOIN pg_namespace n ON n.nspname = t.schemaname
+        JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = t.tablename
+        WHERE t.schemaname NOT IN ('information_schema', 'pg_catalog')
+        ORDER BY t.schemaname, t.tablename
         """
         
         # Execute query on specified database or default
@@ -722,7 +736,12 @@ async def get_table_schema_info(database_name: str, table_name: Optional[str] = 
     [Exact Functionality]:
     - Retrieve detailed column information including data types, constraints, defaults
     - Display primary keys, foreign keys, indexes, and other table constraints
+    - Mark constraints that PostgreSQL does not check: NOT ENFORCED (PG 18+) or
+      NOT VALID (existing rows not validated); unmarked constraints are enforced
     - Show table-level metadata such as size, row count estimates
+    - Sizes are measured on disk, with the pg_class.relpages estimate beside them;
+      a measured size is 'locked' when another session holds or waits for an
+      ACCESS EXCLUSIVE lock on the table or one of its indexes
     
     [Required Use Cases]:
     - When user requests "table schema", "column info", "table structure", etc.
@@ -745,13 +764,13 @@ async def get_table_schema_info(database_name: str, table_name: Optional[str] = 
     try:
         if table_name:
             # Specific table schema information
-            query = """
+            query = f"""
             WITH table_info AS (
                 SELECT 
                     t.table_schema,
                     t.table_name,
                     t.table_type,
-                    pg_size_pretty(pg_total_relation_size(quote_ident(t.table_schema)||'.'||quote_ident(t.table_name))) as table_size,
+                    {size_with_estimate_sql("c.oid", "total")} as table_size,
                     pg_stat_get_tuples_inserted(c.oid) + pg_stat_get_tuples_updated(c.oid) + pg_stat_get_tuples_deleted(c.oid) as total_writes,
                     pg_stat_get_live_tuples(c.oid) as estimated_rows
                 FROM information_schema.tables t
@@ -854,7 +873,21 @@ async def get_table_schema_info(database_name: str, table_name: Optional[str] = 
                                 GROUP BY rn.nspname, rc.relname
                             )
                         ELSE ''
-                    END as references
+                    END as references,
+                    -- conenforced exists from PG 18; to_jsonb reads it without a version check
+                    (
+                        SELECT CASE
+                            WHEN NOT COALESCE((to_jsonb(con) ->> 'conenforced')::boolean, true) THEN 'NOT ENFORCED'
+                            WHEN NOT con.convalidated THEN 'NOT VALID'
+                            ELSE ''
+                        END
+                        FROM pg_constraint con
+                        JOIN pg_class cl ON cl.oid = con.conrelid
+                        JOIN pg_namespace n ON n.oid = cl.relnamespace
+                        WHERE con.conname = tc.constraint_name
+                            AND cl.relname = tc.table_name
+                            AND n.nspname = tc.table_schema
+                    ) as status
                 FROM information_schema.table_constraints tc
                 WHERE tc.table_name = $9 AND tc.table_schema = $10
                     -- skip per-partition clones of an FK that references a partitioned table
@@ -927,7 +960,7 @@ async def get_table_schema_info(database_name: str, table_name: Optional[str] = 
                     co.constraint_type as type,
                     co.columns as size,
                     co.references as rows,
-                    '' as writes,
+                    COALESCE(co.status, '') as writes,
                     '' as extra1,
                     '' as extra2,
                     '' as extra3,
@@ -960,7 +993,7 @@ async def get_table_schema_info(database_name: str, table_name: Optional[str] = 
                 title += f" (Database: {database_name})"
         else:
             # All tables schema overview
-            query = """
+            query = f"""
             WITH table_columns AS (
                 SELECT 
                     t.table_schema,
@@ -973,8 +1006,11 @@ async def get_table_schema_info(database_name: str, table_name: Optional[str] = 
                         END, 
                         ', ' ORDER BY c.ordinal_position
                     ) as columns,
-                    pg_size_pretty(COALESCE(pg_total_relation_size(quote_ident(t.table_schema)||'.'||quote_ident(t.table_name)), 0)) as table_size
+                    {size_pretty_sql("rc.oid", "total")} as table_size,
+                    {estimated_size_pretty_sql("rc.oid", "total")} as table_size_estimated
                 FROM information_schema.tables t
+                JOIN pg_namespace rn ON rn.nspname = t.table_schema
+                JOIN pg_class rc ON rc.relnamespace = rn.oid AND rc.relname = t.table_name
                 LEFT JOIN information_schema.columns c 
                     ON t.table_name = c.table_name AND t.table_schema = c.table_schema
                 LEFT JOIN (
@@ -989,7 +1025,7 @@ async def get_table_schema_info(database_name: str, table_name: Optional[str] = 
                     AND c.table_schema = pk.table_schema
                 WHERE t.table_schema = $1 
                     AND t.table_type IN ('BASE TABLE', 'VIEW')
-                GROUP BY t.table_schema, t.table_name, t.table_type
+                GROUP BY t.table_schema, t.table_name, t.table_type, rc.oid
                 ORDER BY t.table_schema, t.table_name
             )
             SELECT 
@@ -997,6 +1033,7 @@ async def get_table_schema_info(database_name: str, table_name: Optional[str] = 
                 table_type,
                 column_count,
                 table_size,
+                table_size_estimated,
                 LEFT(columns, 100) || CASE WHEN LENGTH(columns) > 100 THEN '...' ELSE '' END as columns_preview
             FROM table_columns
             """
@@ -1023,7 +1060,11 @@ async def get_database_schema_info(database_name: str, schema_name: Optional[str
     - Display schema-level statistics including table count and total size
     - List all objects (tables, views, functions) within specific schema
     - Show schema access privileges and usage patterns
-    
+    - Sizes are measured on disk, with the pg_class.relpages estimate beside them.
+      Tables that another session holds or waits for an ACCESS EXCLUSIVE lock on
+      (on the table or one of its indexes) are shown as 'locked' and left out of
+      measured totals, which say how many
+
     [Required Use Cases]:
     - When user requests "database schema info", "schema overview", "namespace structure", etc.
     - When analyzing database organization and schema-level permissions
@@ -1044,7 +1085,8 @@ async def get_database_schema_info(database_name: str, schema_name: Optional[str
     try:
         if schema_name:
             # Specific schema detailed information
-            query = """
+            # Sizes by OID: a name cast to regclass needs USAGE on the schema
+            query = f"""
             WITH schema_objects AS (
                 SELECT 
                     n.nspname as schema_name,
@@ -1058,12 +1100,15 @@ async def get_database_schema_info(database_name: str, schema_name: Optional[str
             ),
             schema_tables AS (
                 SELECT 
-                    schemaname,
+                    t.schemaname,
                     COUNT(*) as table_count,
-                    pg_size_pretty(SUM(pg_total_relation_size(quote_ident(schemaname)||'.'||quote_ident(tablename)))) as total_size
-                FROM pg_tables 
-                WHERE schemaname = $1
-                GROUP BY schemaname
+                    {size_sum_pretty_sql("c.oid", "total")}
+                        || ' (est. ' || {estimated_size_sum_pretty_sql("c.oid", "total")} || ')' as total_size
+                FROM pg_tables t
+                JOIN pg_namespace n ON n.nspname = t.schemaname
+                JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = t.tablename
+                WHERE t.schemaname = $1
+                GROUP BY t.schemaname
             ),
             schema_views AS (
                 SELECT 
@@ -1085,12 +1130,14 @@ async def get_database_schema_info(database_name: str, schema_name: Optional[str
             table_details AS (
                 SELECT 
                     'TABLE' as object_type,
-                    schemaname || '.' || tablename as object_name,
-                    tableowner::text as object_owner,
-                    pg_size_pretty(pg_total_relation_size(quote_ident(schemaname)||'.'||quote_ident(tablename))) as object_size,
+                    t.schemaname || '.' || t.tablename as object_name,
+                    t.tableowner::text as object_owner,
+                    {size_with_estimate_sql("c.oid", "total")} as object_size,
                     'Base table' as object_description
-                FROM pg_tables 
-                WHERE schemaname = $1
+                FROM pg_tables t
+                JOIN pg_namespace n ON n.nspname = t.schemaname
+                JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = t.tablename
+                WHERE t.schemaname = $1
                 
                 UNION ALL
                 
@@ -1158,7 +1205,7 @@ async def get_database_schema_info(database_name: str, schema_name: Optional[str
                 title += f" (Database: {database_name})"
         else:
             # All schemas overview
-            query = """
+            query = f"""
             WITH schema_stats AS (
                 SELECT 
                     n.nspname as schema_name,
@@ -1168,15 +1215,20 @@ async def get_database_schema_info(database_name: str, schema_name: Optional[str
                     COALESCE(v.view_count, 0) as view_count,
                     COALESCE(f.function_count, 0) as function_count,
                     COALESCE(t.total_size_bytes, 0) as total_size_bytes,
-                    pg_size_pretty(COALESCE(t.total_size_bytes, 0)) as total_size
+                    COALESCE(t.total_size, '0 bytes') as total_size,
+                    COALESCE(t.total_size_estimated, '0 bytes') as total_size_estimated
                 FROM pg_namespace n
                 LEFT JOIN (
                     SELECT 
-                        schemaname,
+                        tb.schemaname,
                         COUNT(*) as table_count,
-                        SUM(pg_total_relation_size(quote_ident(schemaname)||'.'||quote_ident(tablename))) as total_size_bytes
-                    FROM pg_tables 
-                    GROUP BY schemaname
+                        SUM({size_bytes_sql("tc.oid", "total")}) as total_size_bytes,
+                        {size_sum_pretty_sql("tc.oid", "total")} as total_size,
+                        {estimated_size_sum_pretty_sql("tc.oid", "total")} as total_size_estimated
+                    FROM pg_tables tb
+                    JOIN pg_namespace tn ON tn.nspname = tb.schemaname
+                    JOIN pg_class tc ON tc.relnamespace = tn.oid AND tc.relname = tb.tablename
+                    GROUP BY tb.schemaname
                 ) t ON n.nspname = t.schemaname
                 LEFT JOIN (
                     SELECT 
@@ -1204,6 +1256,7 @@ async def get_database_schema_info(database_name: str, schema_name: Optional[str
                 view_count,
                 function_count,
                 total_size,
+                total_size_estimated,
                 COALESCE(schema_comment, 'No description') as description
             FROM schema_stats
             """
@@ -1227,7 +1280,8 @@ def _fk_ctes(constraint_filter: str = "") -> str:
     FKs on other tables or schemas get mixed in. pg_constraint identifies the owning
     and referenced tables by OID. Clones that PostgreSQL creates on the referencing
     table for each partition of a referenced partitioned table are skipped, so each
-    FK appears once.
+    FK appears once. status is 'NOT ENFORCED' (PG 18+), 'NOT VALID', or '' for an
+    FK that PostgreSQL enforces and has validated.
 
     Args:
         constraint_filter: Optional SQL condition appended to the fk_constraints WHERE
@@ -1250,7 +1304,13 @@ def _fk_ctes(constraint_filter: str = "") -> str:
                     sn.nspname || '.' || sc.relname AS source_table,
                     tn.nspname || '.' || tc.relname AS target_table,
                     {rule.format(col="confupdtype")} AS update_rule,
-                    {rule.format(col="confdeltype")} AS delete_rule
+                    {rule.format(col="confdeltype")} AS delete_rule,
+                    -- conenforced exists from PG 18; to_jsonb reads it without a version check
+                    CASE
+                        WHEN NOT COALESCE((to_jsonb(con) ->> 'conenforced')::boolean, true) THEN 'NOT ENFORCED'
+                        WHEN NOT con.convalidated THEN 'NOT VALID'
+                        ELSE ''
+                    END AS status
                 FROM pg_constraint con
                 JOIN pg_class sc ON sc.oid = con.conrelid
                 JOIN pg_namespace sn ON sn.oid = sc.relnamespace
@@ -1272,6 +1332,7 @@ def _fk_ctes(constraint_filter: str = "") -> str:
                     fc.target_table,
                     fc.update_rule,
                     fc.delete_rule,
+                    fc.status,
                     sa.attname::text AS source_column,
                     ta.attname::text AS target_column,
                     k.ord
@@ -1280,6 +1341,15 @@ def _fk_ctes(constraint_filter: str = "") -> str:
                 JOIN pg_attribute sa ON sa.attrelid = fc.conrelid AND sa.attnum = k.attnum
                 JOIN pg_attribute ta ON ta.attrelid = fc.confrelid AND ta.attnum = k.refattnum
             ),"""
+
+
+# relationship_type -> output sections it keeps (None keeps all)
+RELATIONSHIP_SECTIONS = {
+    "all": None,
+    "foreign_keys": {"FK_OUTBOUND", "FK_INBOUND"},
+    "dependencies": {"VIEW_DEPENDENCY"},
+    "inheritance": {"INHERITANCE"},
+}
 
 
 @mcp.tool()
@@ -1307,11 +1377,16 @@ async def get_table_relationships(database_name: str, table_name: Optional[str] 
         database_name: Database name to query (REQUIRED - specify which database to analyze)
         table_name: Specific table name to analyze (if None, shows database-wide relationship overview)
         schema_name: Schema name to search in (default: "public")
-        relationship_type: Type of relationships to show ("all", "foreign_keys", "dependencies", "inheritance")
+        relationship_type: Type of relationships to show ("all", "foreign_keys", "dependencies", "inheritance").
+            Applies when table_name is given; the database-wide overview covers foreign keys only.
     
     Returns:
-        Detailed relationship information including foreign keys, dependencies, and metadata
+        Detailed relationship information including foreign keys, dependencies, and metadata.
+        FK rows mark constraints PostgreSQL does not check as NOT ENFORCED (PG 18+) or NOT VALID.
     """
+    if relationship_type not in RELATIONSHIP_SECTIONS:
+        valid = ", ".join(f'"{t}"' for t in RELATIONSHIP_SECTIONS)
+        return f"Error: unknown relationship_type '{relationship_type}'. Use one of: {valid}"
     try:
         if table_name:
             # Specific table relationship analysis
@@ -1343,6 +1418,7 @@ async def get_table_relationships(database_name: str, table_name: Optional[str] 
                     fkc.target_column,
                     fkc.update_rule,
                     fkc.delete_rule,
+                    fkc.status,
                     'OUTBOUND' as direction
                 FROM fk_columns fkc
                 WHERE fkc.conrelid IN (SELECT oid FROM target_rel)
@@ -1356,6 +1432,7 @@ async def get_table_relationships(database_name: str, table_name: Optional[str] 
                     fkc.target_column,
                     fkc.update_rule,
                     fkc.delete_rule,
+                    fkc.status,
                     'INBOUND' as direction
                 FROM fk_columns fkc
                 WHERE fkc.confrelid IN (SELECT oid FROM target_rel)
@@ -1368,16 +1445,18 @@ async def get_table_relationships(database_name: str, table_name: Optional[str] 
                 WHERE v.table_schema = $2 AND v.table_name = $1
             ),
             inheritance_info AS (
-                SELECT 
-                    schemaname || '.' || tablename as child_table,
-                    schemaname || '.' || tablename as parent_table,
+                -- the target as child (its parents) and as parent (its children or partitions)
+                SELECT
+                    cn.nspname || '.' || cc.relname as child_table,
+                    pn.nspname || '.' || pc.relname as parent_table,
                     'INHERITS' as relationship_type
-                FROM pg_tables pt
-                JOIN pg_inherits i ON i.inhrelid = (quote_ident(pt.schemaname)||'.'||quote_ident(pt.tablename))::regclass::oid
-                JOIN pg_class pc ON i.inhparent = pc.oid
-                JOIN pg_namespace pn ON pc.relnamespace = pn.oid
-                WHERE (pt.tablename = $1 AND pt.schemaname = $2)
-                   OR (pc.relname = $1 AND pn.nspname = $2)
+                FROM pg_inherits i
+                JOIN pg_class cc ON cc.oid = i.inhrelid
+                JOIN pg_namespace cn ON cn.oid = cc.relnamespace
+                JOIN pg_class pc ON pc.oid = i.inhparent
+                JOIN pg_namespace pn ON pn.oid = pc.relnamespace
+                WHERE i.inhrelid IN (SELECT oid FROM target_rel)
+                   OR i.inhparent IN (SELECT oid FROM target_rel)
             )
             SELECT * FROM (
                 SELECT 
@@ -1402,7 +1481,7 @@ async def get_table_relationships(database_name: str, table_name: Optional[str] 
                     fko.source_column || ' → ' || fko.target_table as size,
                     'Column: ' || fko.target_column as rows,
                     'Update: ' || fko.update_rule || ', Delete: ' || fko.delete_rule as writes,
-                    '' as extra1,
+                    fko.status as extra1,
                     '' as extra2,
                     '' as extra3,
                     2 as sort_order
@@ -1417,7 +1496,7 @@ async def get_table_relationships(database_name: str, table_name: Optional[str] 
                     fki.source_table || ' → ' || fki.source_column as size,
                     'Referencing Column: ' || fki.target_column as rows,
                     'Update: ' || fki.update_rule || ', Delete: ' || fki.delete_rule as writes,
-                    '' as extra1,
+                    fki.status as extra1,
                     '' as extra2,
                     '' as extra3,
                     3 as sort_order
@@ -1458,7 +1537,12 @@ async def get_table_relationships(database_name: str, table_name: Optional[str] 
             
             params = [table_name, schema_name]  # Only 2 parameters needed - table_name and schema_name reused in all WHERE clauses
             results = await execute_query(query, params, database=database_name)
+            sections = RELATIONSHIP_SECTIONS[relationship_type]
+            if sections is not None:
+                results = [r for r in results if r["section"] == "TABLE_INFO" or r["section"] in sections]
             title = f"Relationships for {schema_name}.{table_name}"
+            if relationship_type != "all":
+                title += f" [{relationship_type}]"
             if database_name:
                 title += f" (Database: {database_name})"
         else:
@@ -1521,6 +1605,7 @@ async def get_table_relationships(database_name: str, table_name: Optional[str] 
                     target_column AS referenced_column,
                     update_rule,
                     delete_rule,
+                    status,
                     constraint_name
                 FROM fk_columns
             )
@@ -1562,7 +1647,7 @@ async def get_table_relationships(database_name: str, table_name: Optional[str] 
                     rd.referencing_column || ' → ' || rd.referenced_column as size,
                     'Update: ' || rd.update_rule as rows,
                     'Delete: ' || rd.delete_rule as writes,
-                    '' as extra1,
+                    rd.status as extra1,
                     '' as extra2,
                     '' as extra3,
                     3 as sort_order
@@ -1659,8 +1744,9 @@ async def get_pg_stat_statements_top_queries(limit: int = 20, database_name: Opt
     """
     try:
         # Check extension exists
-        if not await check_extension_exists("pg_stat_statements"):
-            return "Error: pg_stat_statements extension is not installed or enabled"
+        if not await check_extension_exists("pg_stat_statements", database_name):
+            target = f"database '{database_name}'" if database_name else "the default database"
+            return f"Error: pg_stat_statements extension is not installed in {target}"
         
         # Limit range constraint
         limit = max(1, min(limit, 100))
@@ -1707,8 +1793,9 @@ async def get_pg_stat_monitor_recent_queries(limit: int = 20, database_name: Opt
     """
     try:
         # Check extension exists
-        if not await check_extension_exists("pg_stat_monitor"):
-            return "Error: pg_stat_monitor extension is not installed or enabled"
+        if not await check_extension_exists("pg_stat_monitor", database_name):
+            target = f"database '{database_name}'" if database_name else "the default database"
+            return f"Error: pg_stat_monitor extension is not installed in {target}"
         
         # Limit range constraint
         limit = max(1, min(limit, 100))
@@ -1790,6 +1877,12 @@ async def get_table_size_info(schema_name: str = "public", database_name: Option
     - Retrieve size information of all tables within schema
     - Analyze index size and total size per table
     - Provide table list sorted by size
+    - Each measured size has a *_estimated column from pg_class.relpages (updated by
+      VACUUM, ANALYZE and CREATE INDEX; excludes FSM/VM forks). A large gap means
+      stale statistics or growth since the last VACUUM/ANALYZE
+    - A measured size is 'locked' when another session holds or waits for an ACCESS
+      EXCLUSIVE lock on the table or one of its indexes; the measured total then
+      excludes it and says so
     
     [Required Use Cases]:
     - When user requests "table size", "schema capacity", "index usage", etc.
@@ -1809,17 +1902,26 @@ async def get_table_size_info(schema_name: str = "public", database_name: Option
         Information sorted by size including table name, table size, index size, and total size
     """
     try:
-        query = """
-        SELECT 
-            schemaname as schema_name,
-            tablename as table_name,
-            pg_size_pretty(pg_relation_size(quote_ident(schemaname)||'.'||quote_ident(tablename))) as table_size,
-            pg_size_pretty(pg_indexes_size(quote_ident(schemaname)||'.'||quote_ident(tablename))) as index_size,
-            pg_size_pretty(pg_total_relation_size(quote_ident(schemaname)||'.'||quote_ident(tablename))) as total_size,
-            pg_total_relation_size(quote_ident(schemaname)||'.'||quote_ident(tablename)) as total_size_bytes
-        FROM pg_tables 
-        WHERE schemaname = $1
-        ORDER BY pg_total_relation_size(quote_ident(schemaname)||'.'||quote_ident(tablename)) DESC
+        # Sizes by OID: a name cast to regclass needs USAGE on the schema
+        query = f"""
+        SELECT * FROM (
+            SELECT
+                t.schemaname as schema_name,
+                t.tablename as table_name,
+                {size_pretty_sql("c.oid", "table")} as table_size,
+                {estimated_size_pretty_sql("c.oid", "table")} as table_size_estimated,
+                {size_pretty_sql("c.oid", "indexes")} as index_size,
+                {estimated_size_pretty_sql("c.oid", "indexes")} as index_size_estimated,
+                {size_pretty_sql("c.oid", "total")} as total_size,
+                {estimated_size_pretty_sql("c.oid", "total")} as total_size_estimated,
+                {size_bytes_sql("c.oid", "total")} as total_size_bytes,
+                {estimated_size_bytes_sql("c.oid", "total")} as total_size_estimated_bytes
+            FROM pg_tables t
+            JOIN pg_namespace n ON n.nspname = t.schemaname
+            JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = t.tablename
+            WHERE t.schemaname = $1
+        ) sizes
+        ORDER BY COALESCE(total_size_bytes, total_size_estimated_bytes) DESC, table_name
         """
         
         tables = await execute_query(query, [schema_name], database=database_name)
@@ -1828,16 +1930,23 @@ async def get_table_size_info(schema_name: str = "public", database_name: Option
             db_info = f" in database '{database_name}'" if database_name else ""
             return f"No tables found in schema '{schema_name}'{db_info}"
         
-        # Calculate total size
-        total_size = sum(row['total_size_bytes'] for row in tables)
+        # Measured total leaves out locked tables (NULL bytes) and says how many
+        measured = [row['total_size_bytes'] for row in tables if row['total_size_bytes'] is not None]
+        locked = len(tables) - len(measured)
+        estimated = sum(row['total_size_estimated_bytes'] or 0 for row in tables)
         
         result = []
         db_info = f" in database '{database_name}'" if database_name else ""
-        result.append(f"Total size of tables in schema '{schema_name}'{db_info}: {format_bytes(total_size)}\n")
+        locked_info = f", {locked} locked tables excluded" if locked else ""
+        result.append(
+            f"Total size of tables in schema '{schema_name}'{db_info}: {format_bytes(sum(measured))}"
+            f" (estimated: {format_bytes(estimated)}{locked_info})\n"
+        )
         
-        # Remove total_size_bytes column
+        # Remove the byte columns used for sorting and totals
         for row in tables:
             del row['total_size_bytes']
+            del row['total_size_estimated_bytes']
             
         title = f"Table Sizes in Schema '{schema_name}'"
         if database_name:
@@ -2092,6 +2201,9 @@ async def get_table_bloat_analysis(database_name: Optional[str] = None, schema_n
     - Identify tables requiring VACUUM maintenance
     - Filter tables by name pattern using SQL LIKE or ILIKE matching
     - Sort results by bloat severity (dead tuple ratio and count)
+    - Sizes are measured on disk, with the pg_class.relpages estimate in *_estimated;
+      a measured size is 'locked' when another session holds or waits for an
+      ACCESS EXCLUSIVE lock on the table or one of its indexes
     
     [Required Use Cases]:
     - When user requests "table bloat", "bloat analysis", "dead tuples", etc.
@@ -2155,16 +2267,19 @@ async def get_table_bloat_analysis(database_name: Optional[str] = None, schema_n
         SELECT 
             schemaname as schema_name,
             relname as table_name,
-            pg_size_pretty(pg_total_relation_size(quote_ident(schemaname)||'.'||quote_ident(relname))) as total_size,
-            pg_size_pretty(pg_relation_size(quote_ident(schemaname)||'.'||quote_ident(relname))) as table_size,
+            {size_pretty_sql("relid", "total")} as total_size,
+            {estimated_size_pretty_sql("relid", "total")} as total_size_estimated,
+            {size_pretty_sql("relid", "table")} as table_size,
+            {estimated_size_pretty_sql("relid", "table")} as table_size_estimated,
             n_dead_tup as dead_tuples,
             n_live_tup as live_tuples,
             CASE 
                 WHEN (n_live_tup + n_dead_tup) = 0 THEN 0
                 ELSE round(100.0 * n_dead_tup / (n_live_tup + n_dead_tup), 2)
             END as bloat_ratio_percent,
+            -- a locked table has no measured size; its relpages estimate is used
             pg_size_pretty(
-                (pg_relation_size(quote_ident(schemaname)||'.'||quote_ident(relname)) * 
+                (COALESCE({size_bytes_sql("relid", "table")}, {estimated_size_bytes_sql("relid", "table")}) *
                 CASE 
                     WHEN (n_live_tup + n_dead_tup) = 0 THEN 0
                     ELSE n_dead_tup::float / (n_live_tup + n_dead_tup)
@@ -2243,6 +2358,9 @@ async def get_database_bloat_overview(database_name: Optional[str] = None, limit
     - Identify schemas and tables with highest bloat ratios
     - Calculate total estimated bloat size per schema
     - Show aggregate dead tuple counts and maintenance status
+    - Sizes are measured on disk, with the pg_class.relpages estimate in *_estimated;
+      a measured size is 'locked' when another session holds or waits for an
+      ACCESS EXCLUSIVE lock on the table or one of its indexes
     
     [Required Use Cases]:
     - When user requests "database bloat overview", "bloat summary", etc.
@@ -2257,7 +2375,7 @@ async def get_database_bloat_overview(database_name: Optional[str] = None, limit
     
     Args:
         database_name: Target database name (uses default database from POSTGRES_DB env var if omitted)
-        limit: Maximum number of schemas to show (1-50, default: 10)
+        limit: Maximum number of schemas to show (1-50, default: 20)
     
     Returns:
         Database-wide bloat summary by schema with totals and recommendations
@@ -2266,7 +2384,7 @@ async def get_database_bloat_overview(database_name: Optional[str] = None, limit
         # Validate and constrain limit
         limit = max(1, min(limit, 50))
         
-        query = """
+        query = f"""
         SELECT 
             schemaname as schema_name,
             COUNT(*) as total_tables,
@@ -2277,16 +2395,18 @@ async def get_database_bloat_overview(database_name: Optional[str] = None, limit
                 WHEN SUM(n_live_tup + n_dead_tup) = 0 THEN 0
                 ELSE round(100.0 * SUM(n_dead_tup) / SUM(n_live_tup + n_dead_tup), 2)
             END as overall_bloat_percent,
+            -- a locked table has no measured size; its relpages estimate is used
             pg_size_pretty(
                 SUM(
-                    pg_relation_size(quote_ident(schemaname)||'.'||quote_ident(relname)) * 
+                    COALESCE({size_bytes_sql("relid", "table")}, {estimated_size_bytes_sql("relid", "table")}) *
                     CASE 
                         WHEN (n_live_tup + n_dead_tup) = 0 THEN 0
                         ELSE n_dead_tup::float / (n_live_tup + n_dead_tup)
                     END
                 )::bigint
             ) as estimated_total_bloat,
-            pg_size_pretty(SUM(pg_total_relation_size(quote_ident(schemaname)||'.'||quote_ident(relname)))::bigint) as total_schema_size,
+            {size_sum_pretty_sql("relid", "total")} as total_schema_size,
+            {estimated_size_sum_pretty_sql("relid", "total")} as total_schema_size_estimated,
             COUNT(CASE WHEN last_vacuum IS NULL AND last_autovacuum IS NULL THEN 1 END) as never_vacuumed_tables
         FROM pg_stat_user_tables
         GROUP BY schemaname
@@ -2331,6 +2451,9 @@ async def get_autovacuum_status(database_name: Optional[str] = None, schema_name
     - Show autovacuum configuration settings per table
     - Identify tables requiring immediate autovacuum attention
     - Estimate next autovacuum execution likelihood
+    - Sizes are measured on disk, with the pg_class.relpages estimate in *_estimated;
+      a measured size is 'locked' when another session holds or waits for an
+      ACCESS EXCLUSIVE lock on the table or one of its indexes
     
     [Required Use Cases]:
     - When user requests "autovacuum status", "autovacuum configuration", "vacuum trigger analysis", etc.
@@ -2413,7 +2536,8 @@ async def get_autovacuum_status(database_name: Optional[str] = None, schema_name
                 THEN floor(extract(epoch from now() - last_autovacuum)/3600)::int
                 ELSE NULL 
             END as hours_since_autovacuum,
-            pg_size_pretty(pg_total_relation_size(quote_ident(schemaname)||'.'||quote_ident(relname))) as table_size
+            {size_pretty_sql("relid", "total")} as table_size,
+            {estimated_size_pretty_sql("relid", "total")} as table_size_estimated
         FROM pg_stat_user_tables
         {where_filter}
         ORDER BY 
@@ -2479,6 +2603,9 @@ async def get_autovacuum_activity(database_name: Optional[str] = None, schema_na
     - Show tables with most/least autovacuum activity
     - Calculate average time between autovacuum executions
     - Identify tables with irregular autovacuum patterns
+    - Sizes are measured on disk, with the pg_class.relpages estimate in *_estimated;
+      a measured size is 'locked' when another session holds or waits for an
+      ACCESS EXCLUSIVE lock on the table or one of its indexes
     
     [Required Use Cases]:
     - When user requests "autovacuum activity", "autovacuum history", "vacuum patterns", etc.
@@ -2565,7 +2692,8 @@ async def get_autovacuum_activity(database_name: Optional[str] = None, schema_na
                 WHEN autovacuum_count <= 20 THEN 'High Activity'
                 ELSE 'Very High Activity'
             END as activity_frequency,
-            pg_size_pretty(pg_total_relation_size(quote_ident(schemaname)||'.'||quote_ident(relname))) as table_size
+            {size_pretty_sql("relid", "total")} as table_size,
+            {estimated_size_pretty_sql("relid", "total")} as table_size_estimated
         FROM pg_stat_user_tables
         {where_filter}
         ORDER BY 
@@ -2623,9 +2751,14 @@ async def get_running_vacuum_operations(database_name: Optional[str] = None) -> 
     [Tool Purpose]: Monitor currently running VACUUM and ANALYZE operations in real-time
     
     [Exact Functionality]:
-    - Show all currently active VACUUM, ANALYZE, and REINDEX operations
-    - Display operation progress, elapsed time, and process details
-    - Identify blocking or long-running maintenance operations
+    - Show active VACUUM, ANALYZE, VACUUM FULL/CLUSTER, CREATE INDEX and REINDEX operations,
+      including autovacuum workers
+    - Display target table, phase and progress percent from the pg_stat_progress_* views
+      (ANALYZE progress needs PG 13+), elapsed time, and wait event
+    - delay_time_ms (PG 18+): time slept for cost-based delay; zero unless
+      track_cost_delay_timing is on
+    - An operation not yet in a progress view (for example waiting for a lock) shows
+      'not started' as target table; its wait_event says what it waits for
     - Provide process IDs for operation tracking
     
     [Required Use Cases]:
@@ -2646,60 +2779,97 @@ async def get_running_vacuum_operations(database_name: Optional[str] = None) -> 
         Real-time status of running VACUUM/ANALYZE operations with timing and progress information
     """
     try:
+        version = await get_postgresql_version(database_name)
+
         # Build WHERE clause for database filtering
-        where_conditions = ["state = 'active'", "pid <> pg_backend_pid()"]
+        where_conditions = ["a.pid <> pg_backend_pid()"]
         params = []
         
         if database_name:
-            where_conditions.append("datname = $1")
+            where_conditions.append("a.datname = $1")
             params.append(database_name)
         
         where_filter = " AND ".join(where_conditions)
-        
+
+        delay = "ROUND(delay_time::numeric, 2)" if version.major >= 18 else "NULL::numeric"
+        analyze_progress = f"""
+                UNION ALL
+                SELECT pid, datid, relid, 'ANALYZE', phase,
+                    CASE WHEN sample_blks_total > 0
+                        THEN ROUND(100.0 * sample_blks_scanned / sample_blks_total, 1) END,
+                    {delay}
+                FROM pg_stat_progress_analyze""" if version.major >= 13 else ""
+        delay_column = ",\n            p.delay_time_ms" if version.major >= 18 else ""
+
         query = f"""
+        WITH progress AS (
+            SELECT pid, datid, relid, 'VACUUM'::text AS command, phase,
+                CASE WHEN heap_blks_total > 0
+                    THEN ROUND(100.0 * heap_blks_scanned / heap_blks_total, 1) END AS progress_percent,
+                {delay} AS delay_time_ms
+            FROM pg_stat_progress_vacuum{analyze_progress}
+            UNION ALL
+            SELECT pid, datid, relid, command, phase,
+                CASE WHEN heap_blks_total > 0
+                    THEN ROUND(100.0 * heap_blks_scanned / heap_blks_total, 1) END,
+                NULL::numeric
+            FROM pg_stat_progress_cluster
+            UNION ALL
+            SELECT pid, datid, relid, command, phase,
+                CASE WHEN blocks_total > 0
+                    THEN ROUND(100.0 * blocks_done / blocks_total, 1) END,
+                NULL::numeric
+            FROM pg_stat_progress_create_index
+        )
         SELECT 
-            pid,
-            datname as database_name,
-            usename as username,
-            client_addr,
-            state,
-            query_start,
-            now() - query_start as elapsed_time,
-            -- Extract operation type from query
-            CASE 
-                WHEN query ILIKE '%VACUUM ANALYZE%' THEN 'VACUUM ANALYZE'
-                WHEN query ILIKE '%VACUUM%' AND query ILIKE '%FREEZE%' THEN 'VACUUM FREEZE'
-                WHEN query ILIKE '%VACUUM%' AND query ILIKE '%FULL%' THEN 'VACUUM FULL'
-                WHEN query ILIKE '%VACUUM%' THEN 'VACUUM'
-                WHEN query ILIKE '%ANALYZE%' THEN 'ANALYZE'
-                WHEN query ILIKE '%REINDEX%' THEN 'REINDEX'
-                WHEN query ILIKE '%CLUSTER%' THEN 'CLUSTER'
-                ELSE 'OTHER MAINTENANCE'
-            END as operation_type,
-            -- Extract table name if possible
-            CASE 
-                WHEN query ~* 'vacuum.*?([a-zA-Z_][a-zA-Z0-9_]*\\.?[a-zA-Z_][a-zA-Z0-9_]*)' THEN
-                    substring(query from '[a-zA-Z_][a-zA-Z0-9_]*\\.?[a-zA-Z_][a-zA-Z0-9_]*')
-                WHEN query ~* 'analyze.*?([a-zA-Z_][a-zA-Z0-9_]*\\.?[a-zA-Z_][a-zA-Z0-9_]*)' THEN
-                    substring(query from '[a-zA-Z_][a-zA-Z0-9_]*\\.?[a-zA-Z_][a-zA-Z0-9_]*')
-                ELSE 'Multiple/Unknown'
+            a.pid,
+            a.datname as database_name,
+            a.usename as username,
+            a.client_addr,
+            a.state,
+            a.query_start,
+            now() - a.query_start as elapsed_time,
+            COALESCE(p.command,
+                CASE 
+                    WHEN a.query ILIKE '%VACUUM ANALYZE%' THEN 'VACUUM ANALYZE'
+                    WHEN a.query ILIKE '%VACUUM%' AND a.query ILIKE '%FREEZE%' THEN 'VACUUM FREEZE'
+                    WHEN a.query ILIKE '%VACUUM%' AND a.query ILIKE '%FULL%' THEN 'VACUUM FULL'
+                    WHEN a.query ILIKE '%VACUUM%' THEN 'VACUUM'
+                    WHEN a.query ILIKE '%ANALYZE%' THEN 'ANALYZE'
+                    WHEN a.query ILIKE '%REINDEX%' THEN 'REINDEX'
+                    WHEN a.query ILIKE '%CLUSTER%' THEN 'CLUSTER'
+                    ELSE 'OTHER MAINTENANCE'
+                END) as operation_type,
+            -- relid resolves to a name only in the connected database
+            CASE
+                WHEN p.pid IS NULL THEN 'not started'
+                WHEN p.datid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())
+                    THEN p.relid::regclass::text
+                ELSE 'OID ' || p.relid || ' in database ' || a.datname
             END as target_table,
+            p.phase,
+            p.progress_percent,
+            a.wait_event_type,
+            a.wait_event{delay_column},
             -- Performance impact indicators
             CASE 
-                WHEN query ILIKE '%FULL%' THEN 'HIGH (Exclusive Lock)'
-                WHEN query ILIKE '%FREEZE%' THEN 'MEDIUM (Shared Lock)'
-                WHEN query ILIKE '%ANALYZE%' THEN 'LOW (Shared Lock)'
+                WHEN a.query ILIKE '%FULL%' THEN 'HIGH (Exclusive Lock)'
+                WHEN a.query ILIKE '%FREEZE%' THEN 'MEDIUM (Shared Lock)'
+                WHEN a.query ILIKE '%ANALYZE%' THEN 'LOW (Shared Lock)'
                 ELSE 'LOW-MEDIUM'
             END as impact_level,
             -- Show partial query (first 150 characters)
-            LEFT(query, 150) as operation_query
-        FROM pg_stat_activity 
+            LEFT(a.query, 150) as operation_query
+        FROM pg_stat_activity a
+        LEFT JOIN progress p ON p.pid = a.pid
         WHERE {where_filter}
-          AND (query ILIKE '%VACUUM%' 
-               OR query ILIKE '%ANALYZE%' 
-               OR query ILIKE '%REINDEX%'
-               OR query ILIKE '%CLUSTER%')
-        ORDER BY query_start ASC
+          AND (p.pid IS NOT NULL
+               OR (a.state = 'active'
+                   AND (a.query ILIKE '%VACUUM%'
+                        OR a.query ILIKE '%ANALYZE%'
+                        OR a.query ILIKE '%REINDEX%'
+                        OR a.query ILIKE '%CLUSTER%')))
+        ORDER BY a.query_start ASC
         """
         
         running_ops = await execute_query(query, params, database=database_name)
@@ -2734,6 +2904,9 @@ async def get_vacuum_effectiveness_analysis(database_name: Optional[str] = None,
     - Identify tables with suboptimal VACUUM patterns
     - Calculate maintenance efficiency ratios without performance impact
     - Show VACUUM coverage analysis across all tables
+    - Sizes are measured on disk, with the pg_class.relpages estimate in *_estimated;
+      a measured size is 'locked' when another session holds or waits for an
+      ACCESS EXCLUSIVE lock on the table or one of its indexes
     
     [Required Use Cases]:
     - When user requests "VACUUM effectiveness", "maintenance efficiency", "VACUUM analysis", etc.
@@ -2824,7 +2997,8 @@ async def get_vacuum_effectiveness_analysis(database_name: Optional[str] = None,
                 WHEN n_dead_tup < (0.15 * n_live_tup + 50) THEN 'GOOD: Well maintained'
                 ELSE 'MODERATE: Needs attention'
             END as vacuum_effectiveness,
-            pg_size_pretty(pg_total_relation_size(quote_ident(schemaname)||'.'||quote_ident(relname))) as table_size
+            {size_pretty_sql("relid", "total")} as table_size,
+            {estimated_size_pretty_sql("relid", "total")} as table_size_estimated
         FROM pg_stat_user_tables
         {where_filter}
         ORDER BY 
