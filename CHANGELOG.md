@@ -4,6 +4,14 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [3.5.8](https://github.com/call518/MCP-PostgreSQL-Ops/compare/3.5.7...3.5.8) - 2026-12-13
+
+- test: skip the primary's standby check when no standby is running ([fe8577a](https://github.com/call518/MCP-PostgreSQL-Ops/commit/fe8577aa55b3bf7c468401dce71bfd97a4e2acc7))
+- docs: move CONTRIBUTING.md to the repository root ([7b00ac0](https://github.com/call518/MCP-PostgreSQL-Ops/commit/7b00ac00013685994eaa6ee866f2a703c42d7989))
+- test: run pooler and standby tests on every PostgreSQL version ([8debfb4](https://github.com/call518/MCP-PostgreSQL-Ops/commit/8debfb46ee83faf67d618bcd813ea0f8ae23e2b1))
+- fix(tools): gate WAL receiver LSNs and leader\_pid on PostgreSQL 13 ([46b9b56](https://github.com/call518/MCP-PostgreSQL-Ops/commit/46b9b5621f65316e88d8c1232a04efd29abce59c))
+- docs: bring contributor docs and templates up to date ([6eb8262](https://github.com/call518/MCP-PostgreSQL-Ops/commit/6eb82626839a538aa71a59db048b80e6d2571b4d))
+
 ## [3.5.7](https://github.com/call518/MCP-PostgreSQL-Ops/compare/3.5.6...3.5.7) - 2026-12-13
 
 - test: run pooler and standby tests in the one-command test run ([af1e7ec](https://github.com/call518/MCP-PostgreSQL-Ops/commit/af1e7ec4359974414cd6d8db525fc55b9a76cd32))
