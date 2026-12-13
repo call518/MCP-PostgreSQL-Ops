@@ -1339,6 +1339,16 @@ uv run pytest tests/test_tool_schema_null_defaults.py -v
 uv run pytest tests/test_tools_integration.py -v
 ```
 
+Reading the results:
+
+- Each `-v` line ends with the test's result (`PASSED`, `FAILED`, `SKIPPED`, `ERROR`) and the run's progress (`[ 94%]`). The percentage is only how far the run has got, not a result.
+- The last line is the summary, for example `2073 passed, 35 skipped in 299.92s`. The run succeeded when it shows no `failed` or `error` count; failing tests are listed above it with their errors.
+- Skipped tests are expected: version-specific tests skip on older PostgreSQL versions, and pooler or standby tests skip when those services are not running. `-rs` lists each skipped test with its reason:
+
+```bash
+uv run pytest -rs
+```
+
 > **Note**: Docker must be running for integration tests. The test stack uses host ports 5412–5418 (PG 12–18), 5512–5518 (standbys), 6412–6418 (PgBouncer), 9912–9918 (Pgpool-II) and 6112–6118 (ProxySQL); the last two digits are the PostgreSQL major version.
 
 To run the integration tests without Docker, start PostgreSQL yourself on one or more of those ports (user `postgres`, password `testpass`, database `testdb` loaded with `tests/docker/init-test-db.sql`, `pg_stat_statements` preloaded) and set `MCP_TEST_SKIP_DOCKER=1`. Versions, poolers and the standby with no server on their port are skipped:
