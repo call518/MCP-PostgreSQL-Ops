@@ -1611,7 +1611,7 @@ That's it! Your custom tool is ready to use with natural language queries throug
 
 ## Contributing
 
-Bug reports, new monitoring tools, tests, and documentation improvements are welcome. See [CONTRIBUTING.md](.github/CONTRIBUTING.md) for the development setup, the rules for writing tools, the tests to run, and the pull request process. Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+Bug reports, new monitoring tools, tests, and documentation improvements are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, the rules for writing tools, the tests to run, and the pull request process. Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ---
 

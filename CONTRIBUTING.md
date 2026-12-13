@@ -11,7 +11,7 @@ and arguments you called, and the full output or error.
 
 Report security vulnerabilities privately through
 [GitHub Security Advisories](https://github.com/call518/MCP-PostgreSQL-Ops/security/advisories/new),
-not in a public issue. See [SECURITY.md](../SECURITY.md).
+not in a public issue. See [SECURITY.md](SECURITY.md).
 
 ## Development setup
 
@@ -43,7 +43,7 @@ Never commit `.env` or any credentials.
 | `src/mcp_postgresql_ops/mcp_main.py` | MCP tools (`@mcp.tool()`) and the command-line entry point |
 | `src/mcp_postgresql_ops/functions.py` | Connections, `execute_query`, output formatting, size helpers |
 | `src/mcp_postgresql_ops/version_compat.py` | PostgreSQL version detection and version-aware queries |
-| `src/mcp_postgresql_ops/server_instructions.md` | Instructions sent to every MCP client; see [AGENTS.md](../AGENTS.md) |
+| `src/mcp_postgresql_ops/server_instructions.md` | Instructions sent to every MCP client; see [AGENTS.md](AGENTS.md) |
 | `tests/` | Unit and integration tests; Docker test stack in `tests/docker/` |
 | `docs/validation.md` | Records of checks actually run |
 | `scripts/` | Release, CHANGELOG, and MCPB packaging scripts |
@@ -68,7 +68,7 @@ Never commit `.env` or any credentials.
   `[Strictly Prohibited Use Cases]`, `Args`, `Returns`). It must match what the
   tool actually does.
 - Cross-tool rules belong in `server_instructions.md`; follow the rules in
-  [AGENTS.md](../AGENTS.md) when you change it.
+  [AGENTS.md](AGENTS.md) when you change it.
 
 ## Testing
 
