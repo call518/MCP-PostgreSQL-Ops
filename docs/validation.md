@@ -3,6 +3,48 @@
 Records of checks actually run against this repository. Each entry states what
 was verified and what was not.
 
+## 2026-12-13: One `uv run pytest` runs the pooler and standby tests (local tests)
+
+- **Base commit**: `6641ac4`, with the uncommitted changes below
+- **Environment**: as in the next entry; Docker Compose v5.8.1
+- **Changes under test** (tests and test stack only; no server code changed):
+  - New `tests/docker/docker-compose.standby.yml`: `pg18-standby` (streaming
+    replica of `pg18` by `pg_basebackup`, same preload settings) and a `pg18` init
+    script that allows replication connections. Host ports: standby 5428, and in
+    `docker-compose.pooler.yml` PgBouncer 6418, Pgpool-II 9918, ProxySQL 6138.
+  - `tests/conftest.py` starts and removes the three compose files
+    (`up -d --wait`, `down -v`); a failed start is also torn down.
+  - `docker-compose.test.yml` sets the Compose project name
+    `test-mcp-postgresql-ops` (it was the folder name, `docker`).
+  - The pooler and standby tests moved from `tests/test_poolers.py` and
+    `tests/test_wal_status_standby.py` into `tests/test_tools_integration.py`, so
+    the unit-test command (`--ignore=tests/test_tools_integration.py`, as in CI)
+    does not need Docker. Every tool also runs on the standby. Each service is
+    skipped when its port is not reachable; `MCP_TEST_STANDBY_PORT` and
+    `MCP_TEST_PRIMARY_PORT` still point the standby tests at another server.
+
+Commands and results:
+
+```bash
+uv run pytest -v
+# 986 passed, 35 skipped in 130.00s (skips: PG 17+/18+ only tests on older versions)
+# during the run: containers test-mcp-postgresql-ops-<service>-1,
+#   network test-mcp-postgresql-ops_default
+# afterwards: no test containers and no network left; the built images
+#   test-mcp-postgresql-ops-pgbouncer and -pgpool are kept for the next run
+uv run pytest tests --ignore=tests/test_tools_integration.py -q
+# 281 passed
+```
+
+All 148 runs of `test_tool_works_through_pooler_and_on_standby` (37 tools × 3
+poolers and the standby) and all `TestPoolers` and `TestStandby` tests passed.
+
+Not verified:
+
+- The CI integration job. It starts only `docker-compose.test.yml`, so the pooler
+  and standby tests are expected to be skipped there (ports not reachable).
+- Lint (`ruff` is not installed in the project environment).
+
 ## 2026-12-13: Tools through PgBouncer, Pgpool-II and ProxySQL (local tests)
 
 - **Base commit**: `0c3f86a`, with the uncommitted changes below

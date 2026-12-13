@@ -787,3 +787,153 @@ class TestPgStatStatementsPerDatabase:
     async def test_missing_extension_in_target_database(self, extra_dbs):
         result = await get_pg_stat_statements_top_queries(limit=3, database_name="pss_none")
         assert result == "Error: pg_stat_statements extension is not installed in database 'pss_none'", result
+
+
+# ============================================================
+# Through connection poolers and on a standby (PostgreSQL 18)
+# ============================================================
+# Services of tests/docker/docker-compose.pooler.yml and
+# docker-compose.standby.yml, started by the
+# docker_compose_pg fixture. A service that is not reachable is skipped.
+#
+# PgBouncer in transaction pooling mode rejects startup parameters such as
+# lock_timeout and hands each transaction to any server connection, and
+# ProxySQL ignores them, so execute_query sets lock_timeout with SET LOCAL
+# inside its own transaction.
+
+import os  # noqa: E402
+
+import mcp_postgresql_ops.version_compat as _version_compat  # noqa: E402
+from tests.conftest import (  # noqa: E402
+    PG_DB,
+    PG_HOST,
+    PG_PASSWORD,
+    PG_USER,
+    POOLER_PORTS,
+    PRIMARY_PORT,
+    STANDBY_PORT,
+    is_pg_available,
+)
+
+TOOL_NAMES = [tool.name for tool in asyncio.run(_mcp_main.mcp.list_tools())]
+# Required arguments; every other parameter keeps its default.
+REQUIRED_ARGS = {
+    "get_table_schema_info": {"database_name": "testdb"},
+    "get_database_schema_info": {"database_name": "testdb"},
+    "get_table_relationships": {"database_name": "testdb"},
+}
+# Tools whose error result is expected on the test stack.
+EXPECTED_ERRORS = {
+    "get_pg_stat_monitor_recent_queries": "pg_stat_monitor extension is not installed",
+}
+POOLER_LOCK_DDL = """
+DROP SCHEMA IF EXISTS poolchk CASCADE;
+CREATE SCHEMA poolchk;
+CREATE TABLE poolchk.held (id serial PRIMARY KEY, v text DEFAULT 'x');
+INSERT INTO poolchk.held (v) SELECT repeat('x', 100) FROM generate_series(1, 2000);
+ANALYZE poolchk.held;
+"""
+
+
+def _use_server(monkeypatch, name, port):
+    """Point the tools at a test-stack service; skip it when it is not reachable."""
+    if not is_pg_available(port):
+        pytest.skip(f"{name} not available on port {port}")
+    monkeypatch.setattr(_functions, "POSTGRES_CONFIG", {
+        "host": PG_HOST, "port": port, "user": PG_USER,
+        "password": PG_PASSWORD, "database": PG_DB,
+    })
+    monkeypatch.setattr(_version_compat, "_cached_version", None)
+
+
+def _use_replication_server(monkeypatch, env_name, port):
+    """Standby or primary: MCP_TEST_STANDBY_PORT / MCP_TEST_PRIMARY_PORT point at
+    another server, with user, password and host from the POSTGRES_* variables."""
+    if os.environ.get(env_name):
+        monkeypatch.setitem(_functions.POSTGRES_CONFIG, "port", int(os.environ[env_name]))
+        monkeypatch.setattr(_version_compat, "_cached_version", None)
+        return
+    _use_server(monkeypatch, env_name, port)
+
+
+@pytest.fixture(params=[*POOLER_PORTS, "standby"])
+def pg18_target(request, monkeypatch):
+    """A pooler in front of pg18, or the pg18 standby."""
+    if request.param == "standby":
+        _use_replication_server(monkeypatch, "MCP_TEST_STANDBY_PORT", STANDBY_PORT)
+    else:
+        _use_server(monkeypatch, request.param, POOLER_PORTS[request.param])
+    return request.param
+
+
+@pytest.fixture(params=list(POOLER_PORTS))
+def pooler(request, monkeypatch):
+    _use_server(monkeypatch, request.param, POOLER_PORTS[request.param])
+    return request.param
+
+
+@pytest.mark.parametrize("tool_name", TOOL_NAMES)
+async def test_tool_works_through_pooler_and_on_standby(pg18_target, tool_name):
+    result = await _call(_fn(tool_name), **REQUIRED_ARGS.get(tool_name, {}))
+    expected = EXPECTED_ERRORS.get(tool_name)
+    if expected:
+        assert result.startswith("Error") and expected in result, result
+        return
+    assert_tool_result(result, tool_name)
+
+
+class TestPoolers:
+
+    @pytest.fixture
+    async def held_table(self, pooler):
+        """poolchk.held under ACCESS EXCLUSIVE, held by a client of the same pooler."""
+        admin = await _connect()
+        await admin.execute(POOLER_LOCK_DDL)
+        holder = await _connect()
+        try:
+            await holder.execute("BEGIN; LOCK TABLE poolchk.held IN ACCESS EXCLUSIVE MODE")
+            yield
+        finally:
+            await holder.close()
+            await admin.execute("DROP SCHEMA poolchk CASCADE")
+            await admin.close()
+
+    async def test_size_of_locked_table(self, held_table):
+        started = asyncio.get_running_loop().time()
+        result = await _call(get_table_size_info, schema_name="poolchk")
+        assert asyncio.get_running_loop().time() - started < 2, "size query waited for the lock"
+        assert "table_size: locked" in result, result
+        assert "1 locked tables excluded" in result, result
+
+    async def test_lock_wait_ends(self, held_table):
+        # Column defaults are read with pg_get_expr, which locks the table.
+        result = await _call(
+            get_table_schema_info, database_name="testdb", schema_name="poolchk", table_name="held"
+        )
+        assert f"lock wait exceeded {_functions.LOCK_TIMEOUT}" in result, result
+
+    async def test_lock_timeout_does_not_reach_other_clients(self, pooler):
+        for _ in range(3):
+            await _call(get_table_size_info)
+        for _ in range(8):
+            conn = await _connect()
+            try:
+                assert await conn.fetchval("SHOW lock_timeout") == "0"
+            finally:
+                await conn.close()
+
+
+class TestStandby:
+    """get_wal_status must work on a standby (pg_current_wal_lsn() errors during recovery)."""
+
+    async def test_get_wal_status_on_standby(self, monkeypatch):
+        _use_replication_server(monkeypatch, "MCP_TEST_STANDBY_PORT", STANDBY_PORT)
+        result = await _call(get_wal_status)
+        assert "Error retrieving" not in result, result
+        assert "Recovery (Standby)" in result
+
+    async def test_get_wal_status_on_primary(self, monkeypatch):
+        _use_replication_server(monkeypatch, "MCP_TEST_PRIMARY_PORT", PRIMARY_PORT)
+        result = await _call(get_wal_status)
+        assert "Error retrieving" not in result, result
+        assert "Primary" in result

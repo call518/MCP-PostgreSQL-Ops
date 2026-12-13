@@ -17,3 +17,10 @@ MCP initialize response and enters the model's context as-is.
 - Never include credentials, private endpoints, or environment-specific data.
 - After changing it, run the unit tests and record the actual result in
   `docs/validation.md`.
+
+## Keep "Running Tests" current
+
+When a change adds, removes, renames, or changes the purpose of a
+`tests/test_*.py` file, or changes the test stack or test commands, update the
+"Running Tests" section of README.md in the same change set and check it
+against the tests.

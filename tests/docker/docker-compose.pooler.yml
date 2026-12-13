@@ -1,8 +1,7 @@
 # Connection poolers in front of the pg18 service of docker-compose.test.yml.
-# Use together with that file (see tests/test_poolers.py):
+# tests/conftest.py starts and removes them together with that file; by hand:
 #   docker compose -f tests/docker/docker-compose.test.yml \
-#     -f tests/docker/docker-compose.pooler.yml up -d --wait \
-#     pg18 pgbouncer pgpool proxysql
+#     -f tests/docker/docker-compose.pooler.yml up -d --wait
 # PgBouncer and Pgpool-II are the official alpine image plus the Alpine
 # package; ProxySQL is the image its project publishes.
 services:
@@ -14,7 +13,7 @@ services:
     user: nobody
     command: ["pgbouncer", "/etc/pgbouncer/pgbouncer.ini"]
     ports:
-      - "127.0.0.1:6432:6432"
+      - "127.0.0.1:6418:6432"
     volumes:
       - ./pooler/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
       - ./pooler/userlist.txt:/etc/pgbouncer/userlist.txt:ro
@@ -36,7 +35,7 @@ services:
     command: ["pgpool", "-n", "-f", "/etc/pgpool/pgpool.conf",
               "-a", "/etc/pgpool/pool_hba.conf", "-F", "/etc/pgpool/pcp.conf"]
     ports:
-      - "127.0.0.1:9999:9999"
+      - "127.0.0.1:9918:9999"
     volumes:
       - ./pooler/pgpool.conf:/etc/pgpool/pgpool.conf:ro
       - ./pooler/pool_hba.conf:/etc/pgpool/pool_hba.conf:ro
@@ -53,7 +52,7 @@ services:
   proxysql:
     image: proxysql/proxysql:3.0.13
     ports:
-      - "127.0.0.1:6133:6133"
+      - "127.0.0.1:6138:6133"
     volumes:
       - ./pooler/proxysql.cnf:/etc/proxysql.cnf:ro
     depends_on:

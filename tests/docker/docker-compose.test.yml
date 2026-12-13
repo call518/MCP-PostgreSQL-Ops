@@ -1,3 +1,6 @@
+# Compose project name: containers, network and built images are named after it.
+name: test-mcp-postgresql-ops
+
 services:
   pg12:
     image: postgres:12-alpine

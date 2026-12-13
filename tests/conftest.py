@@ -11,9 +11,17 @@ import pytest
 # Ensure src is importable
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-DOCKER_COMPOSE_FILE = str(
-    Path(__file__).parent / "docker" / "docker-compose.test.yml"
-)
+DOCKER_DIR = Path(__file__).parent / "docker"
+DOCKER_COMPOSE_FILE = str(DOCKER_DIR / "docker-compose.test.yml")
+# Poolers in front of pg18 and a standby of pg18, started with the PG stack.
+DOCKER_COMPOSE_POOLER_FILE = str(DOCKER_DIR / "docker-compose.pooler.yml")
+DOCKER_COMPOSE_STANDBY_FILE = str(DOCKER_DIR / "docker-compose.standby.yml")
+DOCKER_COMPOSE = [
+    "docker", "compose",
+    "-f", DOCKER_COMPOSE_FILE,
+    "-f", DOCKER_COMPOSE_POOLER_FILE,
+    "-f", DOCKER_COMPOSE_STANDBY_FILE,
+]
 
 # PG version configs: (major_version, port)
 PG_VERSIONS = [
@@ -25,6 +33,11 @@ PG_VERSIONS = [
     (17, 5417),
     (18, 5418),
 ]
+
+# Host ports of the services in the pooler and standby compose files
+POOLER_PORTS = {"pgbouncer": 6418, "pgpool": 9918, "proxysql": 6138}
+STANDBY_PORT = 5428
+PRIMARY_PORT = 5418
 
 PG_USER = "postgres"
 PG_PASSWORD = "testpass"
@@ -99,7 +112,8 @@ def docker_compose_pg():
     """Start test PostgreSQL containers and tear them down after the session.
 
     Automatically detects if containers are already running (e.g. in CI)
-    and skips Docker lifecycle management in that case.
+    and skips Docker lifecycle management in that case; the pooler and
+    standby tests then run only if those services are reachable too.
     """
     if _all_pg_initialized():
         print("\n[conftest] Containers already running — skipping Docker lifecycle.")
@@ -113,12 +127,12 @@ def docker_compose_pg():
         yield
         return
 
-    print("\n[conftest] Starting test PostgreSQL containers (PG 12-18)...")
-    subprocess.run(
-        ["docker", "compose", "-f", DOCKER_COMPOSE_FILE, "up", "-d"],
-        check=True,
+    print(
+        "\n[conftest] Starting test PostgreSQL containers "
+        "(PG 12-18, poolers and a standby for PG 18)..."
     )
     try:
+        subprocess.run([*DOCKER_COMPOSE, "up", "-d", "--wait"], check=True)
         print(
             f"[conftest] Waiting for all instances "
             f"(timeout: {WAIT_TIMEOUT_SEC}s)..."
@@ -128,10 +142,7 @@ def docker_compose_pg():
         yield
     finally:
         print("\n[conftest] Tearing down test containers and volumes...")
-        subprocess.run(
-            ["docker", "compose", "-f", DOCKER_COMPOSE_FILE, "down", "-v"],
-            check=False,
-        )
+        subprocess.run([*DOCKER_COMPOSE, "down", "-v"], check=False)
         print("[conftest] Cleanup complete.")
 
 
