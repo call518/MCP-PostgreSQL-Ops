@@ -520,7 +520,7 @@ Then restart PostgreSQL and run the CREATE EXTENSION commands above.
 - All other tools work without these extensions.
 
 ### Minimum Requirements
-- PostgreSQL 12+ (tested with PostgreSQL 17 and 18)
+- PostgreSQL 12–18 (the test suite runs every tool on each of these versions)
 - Python 3.12
 - Network access to PostgreSQL server
 - Read permissions on system catalogs
@@ -1273,14 +1273,12 @@ and reasoning settings.
 # Clone and setup for development
 git clone https://github.com/call518/MCP-PostgreSQL-Ops.git
 cd MCP-PostgreSQL-Ops
-uv sync
+uv sync --extra dev   # includes the test and pre-commit dependencies
 
-# Test with MCP Inspector (loads .env automatically)
-./run-mcp-inspector-local.sh
-
-# Direct execution methods:
+# Direct execution methods. The server reads environment variables only;
+# with uv, load them from .env with --env-file.
 # 1. Using uv run (recommended for development)
-uv run mcp-postgresql-ops --log-level DEBUG
+uv run --env-file .env mcp-postgresql-ops --log-level DEBUG
 
 # 2. Module execution (requires PYTHONPATH)
 PYTHONPATH=src python -m mcp_postgresql_ops --log-level DEBUG
@@ -1367,23 +1365,6 @@ The MCP server automatically adapts to PostgreSQL versions 12-18. To test across
 - Sensitive information (passwords) are masked in outputs
 - No direct SQL execution - only predefined queries
 - Follows principle of least privilege
-
----
-
-## Contributing
-
-🤝 **Got ideas? Found bugs? Want to add cool features?**
-
-We're always excited to welcome new contributors! Whether you're fixing a typo, adding a new monitoring tool, or improving documentation - every contribution makes this project better.
-
-**Ways to contribute:**
-- 🐛 Report issues or bugs
-- 💡 Suggest new PostgreSQL monitoring features
-- 📝 Improve documentation 
-- 🚀 Submit pull requests
-- ⭐ Star the repo if you find it useful!
-
-**Pro tip:** The codebase is designed to be super friendly for adding new tools. Check out the existing `@mcp.tool()` functions in `mcp_main.py`.
 
 ---
 
@@ -1593,11 +1574,13 @@ from .functions import (
 
 #### 5. **Test Your Tool**
 
-```bash
-# Local testing with MCP Inspector
-./run-mcp-inspector-local.sh
+Add unit or integration tests for the tool (see [Running Tests](#running-tests)), then run them:
 
-# Or test with Docker stack
+```bash
+uv run pytest tests --ignore=tests/test_tools_integration.py   # unit tests
+uv run pytest                                                  # all tests (Docker)
+
+# Try it with the Docker stack
 docker compose up -d
 docker compose logs -f mcp-server
 
@@ -1621,6 +1604,12 @@ docker compose logs -f mcp-server
 For version-aware queries or extension-dependent features, see existing tools like `get_pg_stat_statements_top_queries` for reference patterns.
 
 That's it! Your custom tool is ready to use with natural language queries through any MCP client.
+
+---
+
+## Contributing
+
+Bug reports, new monitoring tools, tests, and documentation improvements are welcome. See [CONTRIBUTING.md](.github/CONTRIBUTING.md) for the development setup, the rules for writing tools, the tests to run, and the pull request process. Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ---
 

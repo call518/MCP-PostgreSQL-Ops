@@ -9,9 +9,6 @@ contact_links:
   - name: 📖 Documentation & Setup Guide
     url: https://github.com/call518/MCP-PostgreSQL-Ops#readme
     about: Check the README for installation instructions, compatibility matrix, and comprehensive usage examples
-  - name: 🧪 MCP Inspector Testing
-    url: https://github.com/call518/MCP-PostgreSQL-Ops#-quickstart-5-minutes
-    about: Use MCP Inspector for local testing and debugging of PostgreSQL monitoring tools
   - name: 🗂️ Tool Compatibility Matrix
     url: https://github.com/call518/MCP-PostgreSQL-Ops#tool-compatibility-matrix
     about: Check PostgreSQL version compatibility and extension requirements for specific monitoring tools

@@ -1,275 +1,111 @@
 # Contributing to MCP PostgreSQL Operations
 
-🎉 Thank you for your interest in contributing to MCP PostgreSQL Operations! Whether you're fixing a bug, adding a new monitoring tool, or improving documentation, your contributions make this project better for everyone.
-
-## Getting Started
-
-### Prerequisites
-
-- PostgreSQL 12+ (for testing)
-- Python 3.12
-- UV package manager
-- Git
-
-### Development Setup
-
-1. **Fork and clone the repository:**
-   ```bash
-   git clone https://github.com/YOUR-USERNAME/MCP-PostgreSQL-Ops.git
-   cd MCP-PostgreSQL-Ops
-   ```
-
-2. **Set up the development environment:**
-   ```bash
-   cp .env.example .env
-   # Edit .env with your PostgreSQL connection details
-   ```
-
-3. **Start the test environment:**
-   ```bash
-   docker-compose up -d
-   ```
-
-4. **Test the setup:**
-   ```bash
-   ./scripts/run-mcp-inspector-local.sh
-   ```
-
-## Ways to Contribute
-
-### � Using Issue Templates
-
-When you click "New Issue" on GitHub, you'll see a template selection page with these options:
-- **🐛 Bug Report** - Report bugs with detailed PostgreSQL environment information
-- **💡 Feature Request** - Suggest new monitoring tools or improvements with PostgreSQL-specific requirements
-- **📚 Documentation** - Report documentation issues or suggest improvements
-- **❓ Question** - Ask general questions about setup, usage, or PostgreSQL compatibility
-
-You'll also find quick links to:
-- **🔒 Security Issues** - Report security vulnerabilities privately
-- **💬 GitHub Discussions** - Community discussions and advanced usage strategies
-- **📖 Documentation** - README with setup guides and examples
-- **🧪 MCP Inspector** - Local testing and debugging information
-- **🗂️ Tool Compatibility Matrix** - PostgreSQL version compatibility reference
-
-> **💡 Tip**: For security vulnerabilities related to database access or potential SQL injection, always use the Security Advisories feature instead of public issues.
-
-### �🐛 Bug Reports
-
-**Use the [Bug Report template](https://github.com/call518/MCP-PostgreSQL-Ops/issues/new?template=bug_report.md)** to report issues.
-
-The template will guide you to include:
-- PostgreSQL version and environment details
-- Steps to reproduce the issue
-- Expected vs actual behavior
-- Error messages or logs
-- MCP server configuration used
-
-### 💡 Feature Requests
-
-**Use the [Feature Request template](https://github.com/call518/MCP-PostgreSQL-Ops/issues/new?template=feature_request.md)** to suggest improvements.
-
-We welcome suggestions for:
-- New PostgreSQL monitoring tools
-- Additional database analysis features
-- Performance improvements
-- Documentation enhancements
-
-The template will help you provide:
-- The use case or problem you're trying to solve
-- Your proposed solution
-- PostgreSQL-specific requirements
-- Expected output format and usage examples
-
-### 🔧 Code Contributions
-
-#### Adding New MCP Tools
-
-The codebase is designed to be developer-friendly. To add a new monitoring tool:
-
-1. **Add your function to `src/mcp_postgresql_ops/mcp_main.py`:**
-   ```python
-   @mcp.tool()
-   def get_your_new_tool(
-       parameter1: str = "default_value",
-       parameter2: int = 10
-   ) -> list[dict]:
-       """
-       Brief description of what this tool does.
-       
-       Args:
-           parameter1: Description of parameter1
-           parameter2: Description of parameter2
-           
-       Returns:
-           List of dictionaries with monitoring data
-       """
-       # Your implementation here
-       pass
-   ```
-
-2. **Follow these patterns:**
-   - Use descriptive function names starting with `get_`
-   - Include comprehensive docstrings
-   - Handle PostgreSQL version compatibility
-   - Return structured data (list of dictionaries)
-   - Use read-only queries only
-
-3. **Test across PostgreSQL versions:**
-   - Test with PostgreSQL 12, 15, 16, 17 if possible
-   - Ensure graceful degradation for version-specific features
-   - Update the Tool Compatibility Matrix in README
-
-#### Code Style Guidelines
-
-- **Python**: Follow PEP 8 standards
-- **SQL**: Use uppercase for SQL keywords, lowercase for identifiers
-- **Comments**: Explain complex logic and PostgreSQL-specific behavior
-- **Error handling**: Provide meaningful error messages
-- **Version compatibility**: Always consider PostgreSQL version differences
-
-#### Testing Your Changes
-
-1. **Manual testing:**
-   ```bash
-   # Test with local development
-   python -m src.mcp_postgresql_ops.mcp_main --log-level DEBUG
-   
-   # Test with MCP Inspector
-   ./scripts/run-mcp-inspector-local.sh
-   ```
-
-2. **Version compatibility testing:**
-   - Test against different PostgreSQL versions
-   - Verify tool behavior with and without extensions
-   - Check error handling for unsupported features
-
-### 📚 Documentation
-
-**Use the [Documentation Issue template](https://github.com/call518/MCP-PostgreSQL-Ops/issues/new?template=documentation.md)** to report documentation problems.
-
-Help improve our documentation by:
-- Fixing typos or unclear explanations
-- Adding usage examples
-- Improving tool descriptions
-- Updating compatibility information
-
-## PostgreSQL-Specific Guidelines
-
-### Version Compatibility
-
-- **Support PostgreSQL 12-17**
-- Use version detection: `get_postgresql_version()`
-- Handle version-specific features gracefully
-- Update compatibility matrix when adding features
-
-### Query Guidelines
-
-- **Read-only operations only** - no data modification
-- Use system catalogs and statistics views
-- Handle missing extensions gracefully
-- Optimize for performance on production systems
-- Mask sensitive information in outputs
-
-### Extension Handling
-
-- Most tools should work without extensions
-- For `pg_stat_statements` dependent features, check availability first
-- Provide fallback behavior when extensions are missing
-- Document extension requirements clearly
-
-## Submitting Changes
-
-### Pull Request Process
-
-1. **Create a feature branch:**
-   ```bash
-   git checkout -b feature/your-feature-name
-   ```
-
-2. **Make your changes:**
-   - Follow the coding guidelines
-   - Add or update tests if applicable
-   - Update documentation as needed
-
-3. **Test thoroughly:**
-   - Test with multiple PostgreSQL versions
-   - Verify backward compatibility
-   - Check error handling
-
-4. **Commit with clear messages:**
-   ```bash
-   git commit -m "Add tool for monitoring connection pooling
-   
-   - New get_connection_pool_stats function
-   - Compatible with PostgreSQL 12-17
-   - Handles missing pg_stat_statements gracefully"
-   ```
-
-5. **Push and create PR:**
-   ```bash
-   git push origin feature/your-feature-name
-   ```
-
-   Then create a Pull Request using our [PR template](https://github.com/call518/MCP-PostgreSQL-Ops/compare) which will guide you through the submission process.
-
-### Pull Request Guidelines
-
-Our **Pull Request template** will help you provide:
-- **Clear title and description**
-- **PostgreSQL compatibility information**
-- **Testing details and environment info**
-- **Documentation updates checklist**
-- **Security considerations**
-
-The template ensures all necessary information is included for efficient review.
-
-## Community Guidelines
-
-### Code of Conduct
-
-- Be respectful and inclusive
-- Welcome newcomers and questions
-- Focus on constructive feedback
-- Help others learn PostgreSQL monitoring concepts
-
-### Getting Help
-
-- **🐛 [Bug Reports](https://github.com/call518/MCP-PostgreSQL-Ops/issues/new?template=bug_report.md)**: For bugs and technical issues
-- **💡 [Feature Requests](https://github.com/call518/MCP-PostgreSQL-Ops/issues/new?template=feature_request.md)**: For new features and enhancements  
-- **📚 [Documentation Issues](https://github.com/call518/MCP-PostgreSQL-Ops/issues/new?template=documentation.md)**: For documentation problems
-- **❓ [Questions](https://github.com/call518/MCP-PostgreSQL-Ops/issues/new?template=question.md)**: For general questions and support
-- **💬 [Discussions](https://github.com/call518/MCP-PostgreSQL-Ops/discussions)**: For broader discussions and community interaction
-
-## Recognition
-
-Contributors are recognized in:
-- Project documentation
-- Release notes
-- Special thanks for significant contributions
-
-## PostgreSQL Expertise Levels
-
-Don't worry if you're not a PostgreSQL expert! Contributions are welcome at all levels:
-- **Beginners**: Documentation, testing, simple bug fixes
-- **Intermediate**: New monitoring tools, compatibility improvements
-- **Advanced**: Complex performance analysis features, version-specific optimizations
-
-## Development Tips
-
-### Understanding the Codebase
-
-- **`mcp_main.py`**: Main MCP server implementation
-- **`functions.py`**: Database utility functions
-- **`version_compat.py`**: PostgreSQL version compatibility helpers
-- **`scripts/`**: Development and testing utilities
-
-### PostgreSQL Testing Resources
-
-- Use the included test data (`scripts/create-test-data.sql`)
-- Test with different user permissions (superuser vs regular user)
-- Verify behavior on RDS/Aurora environments when possible
-
----
-
-Thank you for contributing to MCP PostgreSQL Operations! Your efforts help make PostgreSQL monitoring more accessible to everyone. 🚀
+Thank you for contributing. Bug fixes, new monitoring tools, tests, and
+documentation improvements are all welcome.
+
+## Reporting issues
+
+Open an issue with one of the templates: bug report, feature request,
+documentation, or question. For a bug, include the PostgreSQL version, the tool
+and arguments you called, and the full output or error.
+
+Report security vulnerabilities privately through
+[GitHub Security Advisories](https://github.com/call518/MCP-PostgreSQL-Ops/security/advisories/new),
+not in a public issue. See [SECURITY.md](../SECURITY.md).
+
+## Development setup
+
+Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), Git, and Docker for
+the integration tests.
+
+```bash
+git clone https://github.com/YOUR-USERNAME/MCP-PostgreSQL-Ops.git
+cd MCP-PostgreSQL-Ops
+uv sync --extra dev               # runtime, test, and pre-commit dependencies
+uv run pre-commit install         # gitleaks secret scan on every commit
+```
+
+To run the server against your own PostgreSQL, copy `.env.example` to `.env`,
+set the `POSTGRES_*` variables, and start it. The server reads environment
+variables only, so pass the file with `--env-file`:
+
+```bash
+uv run --env-file .env mcp-postgresql-ops --log-level DEBUG    # stdio transport
+uv run --env-file .env mcp-postgresql-ops --type streamable-http --host 127.0.0.1 --port 8000
+```
+
+Never commit `.env` or any credentials.
+
+## Project layout
+
+| Path | Contents |
+|------|----------|
+| `src/mcp_postgresql_ops/mcp_main.py` | MCP tools (`@mcp.tool()`) and the command-line entry point |
+| `src/mcp_postgresql_ops/functions.py` | Connections, `execute_query`, output formatting, size helpers |
+| `src/mcp_postgresql_ops/version_compat.py` | PostgreSQL version detection and version-aware queries |
+| `src/mcp_postgresql_ops/server_instructions.md` | Instructions sent to every MCP client; see [AGENTS.md](../AGENTS.md) |
+| `tests/` | Unit and integration tests; Docker test stack in `tests/docker/` |
+| `docs/validation.md` | Records of checks actually run |
+| `scripts/` | Release, CHANGELOG, and MCPB packaging scripts |
+
+## Writing tools
+
+- Tools are `async def` functions in `mcp_main.py` that return a string. Run SQL
+  through `execute_query` / `execute_single_query` and render rows with
+  `format_table_data`.
+- Read-only only: catalogs, statistics views, and settings. No statement may
+  change data, configuration, or server state.
+- Support PostgreSQL 12–18. Check features with `get_postgresql_version()` and
+  return a clear notice where a feature is unavailable. For an extension such as
+  `pg_stat_statements`, check that it is installed in the target database and
+  follow its installed version.
+- Accept `database_name` where the data is per database.
+- Never report a failed query as a real value (0, empty, "unknown"). Return
+  the error; a failing optional section shows `<section> query failed: <error>`
+  in the output.
+- Write the docstring in the existing format (`[Tool Purpose]`,
+  `[Exact Functionality]`, `[Required Use Cases]`,
+  `[Strictly Prohibited Use Cases]`, `Args`, `Returns`). It must match what the
+  tool actually does.
+- Cross-tool rules belong in `server_instructions.md`; follow the rules in
+  [AGENTS.md](../AGENTS.md) when you change it.
+
+## Testing
+
+Run the tests before opening a pull request:
+
+```bash
+# Unit tests: no Docker or PostgreSQL needed (the CI command)
+uv run pytest tests --ignore=tests/test_tools_integration.py -v
+
+# All tests: starts PostgreSQL 12-18, poolers, and a standby in Docker,
+# runs everything, and removes the containers afterwards
+uv run pytest -v
+```
+
+Add or update tests with every fix or feature: unit tests for generated SQL and
+formatting, integration tests in `tests/test_tools_integration.py` for behavior
+against real servers. The "Running Tests" section of the README lists every
+test file and the test stack; keep it current when you add or change tests.
+
+## Documentation
+
+- Update `README.md` when a tool, parameter, setting, or output changes,
+  including the Tool Compatibility Matrix for version-dependent tools.
+- When a tool's output format changes, add an "Output change (x.y.z+)" note to
+  that tool in the README and mention it in the commit message.
+- `CHANGELOG.md` is generated from release tags by
+  `scripts/generate_changelog.py` when a release is made; do not edit it in a
+  pull request.
+
+## Pull requests
+
+1. Create a branch from `main` in your fork (for example `fix/io-stats-null`).
+2. Keep each pull request to one change, with its tests and documentation.
+3. Write commit messages as `type(scope): summary`, for example
+   `fix(tools): show NULL, not 0, for bgwriter checkpoint columns on PG 17+`.
+   Common types: `fix`, `feat`, `test`, `docs`, `chore`.
+4. Fill in the pull request template: what changed, which PostgreSQL versions
+   you tested, and how.
+5. CI runs the unit and integration tests; a pull request is merged when they
+   pass and the review is done.

@@ -9,6 +9,9 @@ assignees: ''
 ## Bug Description
 <!-- A clear and concise description of what the bug is -->
 
+## Tool and Arguments
+<!-- Which tool did you call, with which arguments? e.g. get_table_size_info(schema_name="public") -->
+
 ## Steps to Reproduce
 1. 
 2. 
@@ -28,6 +31,9 @@ assignees: ''
   - [ ] pg_stat_statements
   - [ ] pg_stat_monitor
   - [ ] Other: ___
+- **Connection Path**: 
+  - [ ] Direct
+  - [ ] Through a connection pooler (PgBouncer, Pgpool-II, ProxySQL, ...): ___
 - **Environment Type**: 
   - [ ] Self-managed PostgreSQL
   - [ ] Docker container
@@ -38,6 +44,7 @@ assignees: ''
   - [ ] Other: ___
 - **User Permissions**: 
   - [ ] Superuser
+  - [ ] Role with pg_monitor
   - [ ] Regular user with pg_read_all_stats
   - [ ] Regular user without special permissions
   - [ ] Other: ___
@@ -52,7 +59,6 @@ assignees: ''
 - **Client Used**: 
   - [ ] Claude Desktop
   - [ ] Open WebUI
-  - [ ] MCP Inspector
   - [ ] Other: ___
 
 ## Error Messages

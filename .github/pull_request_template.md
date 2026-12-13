@@ -1,91 +1,48 @@
 # Pull Request
 
 ## Description
-<!-- Briefly describe what this PR does -->
+<!-- What does this PR change, and why? -->
 
 ## Type of Change
-<!-- Mark the relevant option with an "x" -->
-- [ ] 🐛 Bug fix (non-breaking change that fixes an issue)
-- [ ] ✨ New feature (non-breaking change that adds functionality)
-- [ ] 💥 Breaking change (fix or feature that would cause existing functionality to not work as expected)
-- [ ] 📚 Documentation update
-- [ ] 🔧 Code refactoring (no functional changes)
-- [ ] 🎨 Style/formatting changes
-- [ ] ⚡ Performance improvement
-- [ ] 🧪 Adding or updating tests
+<!-- Mark the relevant options with an "x" -->
+- [ ] Bug fix
+- [ ] New feature or tool
+- [ ] Breaking change (tool output, parameters, or settings change incompatibly)
+- [ ] Documentation
+- [ ] Tests
+- [ ] Refactoring (no behavior change)
 
 ## Related Issues
-<!-- Link to related issues using # -->
-Fixes #(issue number)
-Relates to #(issue number)
+<!-- e.g. Fixes #123 -->
 
 ## Changes Made
-<!-- List the main changes in this PR -->
-- 
-- 
 - 
 
 ## PostgreSQL Compatibility
 <!-- Mark all that apply with an "x" -->
-- [ ] Tested on PostgreSQL 12
-- [ ] Tested on PostgreSQL 13
-- [ ] Tested on PostgreSQL 14
-- [ ] Tested on PostgreSQL 15
-- [ ] Tested on PostgreSQL 16
-- [ ] Tested on PostgreSQL 17
-- [ ] Version-aware implementation (handles differences between versions)
-- [ ] Extension-independent (works without pg_stat_statements/pg_stat_monitor)
-- [ ] Extension-dependent (requires specific extensions)
+- [ ] Works on PostgreSQL 12–18 (version-specific parts are gated on the detected version)
+- [ ] Needs an extension (name it): ___
+- [ ] Changes the output format of a tool (README has an "Output change (x.y.z+)" note)
 
 ## Testing
-<!-- Describe how you tested your changes -->
-### Manual Testing
-- [ ] Tested with MCP Inspector (`./scripts/run-mcp-inspector-local.sh`)
-- [ ] Tested with direct execution
-- [ ] Tested with Docker environment
-- [ ] Tested with custom PostgreSQL instance
+<!-- See the "Running Tests" section of README.md -->
+- [ ] Unit tests pass: `uv run pytest tests --ignore=tests/test_tools_integration.py`
+- [ ] All tests pass: `uv run pytest` (PostgreSQL 12–18, poolers, and standby in Docker)
+- [ ] Added or updated tests for this change
+- [ ] Also tested against another PostgreSQL environment (describe below)
 
-### Test Environment
-- PostgreSQL version(s): 
-- Extensions installed: 
-- Environment: [ ] Docker [ ] Local [ ] RDS/Aurora [ ] Other: ___
-
-### Test Cases
-<!-- List specific test cases or scenarios -->
-- [ ] Basic functionality works
-- [ ] Error handling works correctly
-- [ ] Edge cases handled
-- [ ] Performance acceptable
-- [ ] Output format consistent
+Details:
+<!-- PostgreSQL versions, extensions, roles, environment (Docker, managed service, ...) -->
 
 ## Documentation
-<!-- Mark all that apply with an "x" -->
-- [ ] Updated README.md
-- [ ] Updated Tool Compatibility Matrix
-- [ ] Added usage examples
-- [ ] Updated docstrings
-- [ ] No documentation needed
+- [ ] README.md updated (tools, parameters, settings, Tool Compatibility Matrix, Running Tests)
+- [ ] `server_instructions.md` updated for cross-tool rule changes (see AGENTS.md)
+- [ ] No documentation change needed
 
-## Security Considerations
-<!-- Mark all that apply with an "x" -->
-- [ ] Read-only operations only
-- [ ] No sensitive data exposed
-- [ ] Proper input validation
-- [ ] No SQL injection risks
-- [ ] Follows principle of least privilege
+## Safety
+- [ ] Read-only: no statement changes data, configuration, or server state
+- [ ] No credentials or environment-specific data added
+- [ ] User input is passed as query parameters or validated, never concatenated into SQL
 
-## Screenshots/Output Examples
-<!-- If applicable, add screenshots or example outputs -->
-
-## Checklist
-<!-- Mark completed items with an "x" -->
-- [ ] My code follows the project's style guidelines
-- [ ] I have performed a self-review of my code
-- [ ] My code is properly commented, particularly in complex areas
-- [ ] I have made corresponding changes to the documentation
-- [ ] My changes generate no new warnings
-- [ ] I have tested my code across multiple PostgreSQL versions where applicable
-- [ ] Any dependent changes have been merged and published
-
-## Additional Notes
-<!-- Add any additional notes, concerns, or context -->
+## Output Examples
+<!-- If the output changes, paste before/after examples -->

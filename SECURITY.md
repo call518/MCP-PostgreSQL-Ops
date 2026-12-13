@@ -66,7 +66,7 @@ Our MCP server handles sensitive database operations. Key security areas include
 - **Input Validation**: Query parameters are validated and sanitized
 - **Credential Masking**: Passwords and sensitive data are masked in logs/outputs
 - **Least Privilege**: Operates with minimal required database permissions
-- **Version Compatibility**: Secure handling across PostgreSQL 12-17
+- **Version Compatibility**: Secure handling across PostgreSQL 12-18
 
 ## Vulnerability Response Process
 
