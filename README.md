@@ -264,7 +264,7 @@ All methods run the same server. Choose one; they are not cumulative.
 |-----------|-------------------|-------|-------|-------|-------|-------|-------|-------|------------------|
 | `get_io_stats` | ❌ None | ✅ Basic | ✅ Basic | ✅ Basic | ✅ Basic | ✅ **Enhanced** | ✅ **Enhanced** | ✅ **Enhanced** | PG16+: `pg_stat_io` support; PG18+: byte columns |
 | `get_bgwriter_stats` | ❌ None | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ **Special** | ✅ **Enhanced** | PG17: Separate checkpointer stats; PG18+: `num_done`, `slru_written` |
-| `get_replication_status` | ❌ None | ✅ Compatible | ✅ **Enhanced** | ✅ **Enhanced** | ✅ **Enhanced** | ✅ **Enhanced** | ✅ **Enhanced** | ✅ **Enhanced** | PG13+: `wal_status`, `safe_wal_size`; PG16+: enhanced WAL receiver; PG17+: `invalidation_reason`, `inactive_since` |
+| `get_replication_status` | ❌ None | ✅ Compatible | ✅ **Enhanced** | ✅ **Enhanced** | ✅ **Enhanced** | ✅ **Enhanced** | ✅ **Enhanced** | ✅ **Enhanced** | PG13+: `wal_status`, `safe_wal_size`, WAL receiver `written_lsn`, `flushed_lsn` (PG12: `received_lsn` as `flushed_lsn`); PG17+: `invalidation_reason`, `inactive_since` |
 | `get_all_tables_stats` | ❌ None | ✅ Compatible | ✅ **Enhanced** | ✅ **Enhanced** | ✅ **Enhanced** | ✅ **Enhanced** | ✅ **Enhanced** | ✅ **Enhanced** | PG13+: `n_ins_since_vacuum` tracking for vacuum maintenance optimization |
 | `get_user_functions_stats` | ⚙️ Config Required | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | Requires `track_functions=pl` |
 | `get_wait_events` | ❌ None | ✅ Fallback | ✅ Fallback | ✅ Fallback | ✅ Fallback | ✅ Fallback | ✅ **Native** | ✅ **Native** | PG17+: `pg_wait_events` catalog; PG12-16: fallback to `pg_stat_activity` current waits |
@@ -748,6 +748,7 @@ Send these requests in order to run a routine review.
   - "Show server version and compatibility features."
   - "Check what MCP tools are available on this PostgreSQL version."
   - "Displays feature availability matrix and upgrade recommendations."
+  - 🔄 **Output change (3.5.7+)**: The feature list reads `Enhanced WAL Receiver (13+)` and `Parallel Leader Tracking (13+)`, and both show as available on PostgreSQL 13–15, where the columns exist.
 - **get_active_connections**
   - "Show all active connections."
   - "List current sessions with database and user."
@@ -935,6 +936,7 @@ Send these requests in order to run a routine review.
   - "Monitor replication slots and WAL receiver status."
   - "Show replication status (version-compatible for PG12-18)."
   - "Check if replication is active or standby servers are connected."
+  - 🔄 **Output change (3.5.7+)**: On a PostgreSQL 13–15 standby, the WAL receiver's `written_lsn` and `flushed_lsn` show their values instead of `None`; on PostgreSQL 12, `flushed_lsn` shows `received_lsn`.
 - **get_database_stats**
   - "Show comprehensive database performance metrics."
   - "Analyze transaction commit ratios and I/O statistics."

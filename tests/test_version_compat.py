@@ -50,6 +50,18 @@ class TestPostgreSQLVersionProperties:
     def test_has_pg_stat_statements_exec_time(self, major, expected):
         assert PostgreSQLVersion(major, 0, 0).has_pg_stat_statements_exec_time is expected
 
+    @pytest.mark.parametrize("major,expected", [
+        (12, False), (13, True), (14, True), (15, True), (16, True), (17, True), (18, True),
+    ])
+    def test_has_parallel_leader_tracking(self, major, expected):
+        assert PostgreSQLVersion(major, 0, 0).has_parallel_leader_tracking is expected
+
+    @pytest.mark.parametrize("major,expected", [
+        (12, False), (13, True), (14, True), (15, True), (16, True), (17, True), (18, True),
+    ])
+    def test_has_enhanced_wal_receiver(self, major, expected):
+        assert PostgreSQLVersion(major, 0, 0).has_enhanced_wal_receiver is expected
+
     # PG 14+ properties
     @pytest.mark.parametrize("major,expected", [
         (12, False), (13, False), (14, True), (15, True), (16, True), (17, True), (18, True),
@@ -57,24 +69,12 @@ class TestPostgreSQLVersionProperties:
     def test_has_replication_slot_stats(self, major, expected):
         assert PostgreSQLVersion(major, 0, 0).has_replication_slot_stats is expected
 
-    @pytest.mark.parametrize("major,expected", [
-        (12, False), (13, False), (14, True), (15, True), (16, True), (17, True), (18, True),
-    ])
-    def test_has_parallel_leader_tracking(self, major, expected):
-        assert PostgreSQLVersion(major, 0, 0).has_parallel_leader_tracking is expected
-
     # PG 16+ properties
     @pytest.mark.parametrize("major,expected", [
         (12, False), (13, False), (14, False), (15, False), (16, True), (17, True), (18, True),
     ])
     def test_has_pg_stat_io(self, major, expected):
         assert PostgreSQLVersion(major, 0, 0).has_pg_stat_io is expected
-
-    @pytest.mark.parametrize("major,expected", [
-        (12, False), (13, False), (14, False), (15, False), (16, True), (17, True), (18, True),
-    ])
-    def test_has_enhanced_wal_receiver(self, major, expected):
-        assert PostgreSQLVersion(major, 0, 0).has_enhanced_wal_receiver is expected
 
     # PG 17+ properties
     @pytest.mark.parametrize("major,expected", [
@@ -262,6 +262,18 @@ class TestPgStatStatementsQueryGeneration:
 
 class TestVersionAwareQueriesSQL:
     """Test VersionAwareQueries methods produce valid SQL via mocked version detection."""
+
+    @pytest.mark.parametrize("major", [13, 14, 15, 16, 17, 18])
+    async def test_wal_receiver_pg13_plus_reads_written_and_flushed_lsn(self, major):
+        query = await _mock_version_call(VersionAwareQueries.get_wal_receiver_query, major)
+        assert re.search(r"^\s*written_lsn,$", query, re.M), query
+        assert re.search(r"^\s*flushed_lsn,$", query, re.M), query
+        assert "received_lsn" not in query
+
+    async def test_wal_receiver_pg12_maps_received_lsn(self):
+        query = await _mock_version_call(VersionAwareQueries.get_wal_receiver_query, 12)
+        assert "received_lsn as flushed_lsn" in query
+        assert "NULL::pg_lsn as written_lsn" in query
 
     @pytest.mark.parametrize("major", [12, 13, 14, 15, 16, 17, 18])
     async def test_replication_slots_query_no_trailing_comma(self, major):

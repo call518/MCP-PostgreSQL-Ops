@@ -53,8 +53,11 @@ class PostgreSQLVersion:
         
     @property
     def has_enhanced_wal_receiver(self) -> bool:
-        """Check if pg_stat_wal_receiver has written_lsn/flushed_lsn (16+)."""
-        return self.major >= 16
+        """Check if pg_stat_wal_receiver has written_lsn/flushed_lsn (13+).
+
+        PostgreSQL 12 has received_lsn, renamed to flushed_lsn in 13.
+        """
+        return self.major >= 13
         
     @property
     def has_replication_slot_stats(self) -> bool:
@@ -63,8 +66,8 @@ class PostgreSQLVersion:
         
     @property
     def has_parallel_leader_tracking(self) -> bool:
-        """Check if pg_stat_activity has leader_pid column (14+)."""
-        return self.major >= 14
+        """Check if pg_stat_activity has leader_pid column (13+)."""
+        return self.major >= 13
         
     @property
     def has_replication_slot_wal_status(self) -> bool:
@@ -275,7 +278,7 @@ class VersionAwareQueries:
         version = await get_postgresql_version(database)
         
         if version.has_enhanced_wal_receiver:
-            # PostgreSQL 16+: has written_lsn/flushed_lsn columns
+            # PostgreSQL 13+: has written_lsn/flushed_lsn columns
             return """
             SELECT 
                 pid,
@@ -296,15 +299,15 @@ class VersionAwareQueries:
             FROM pg_stat_wal_receiver
             """
         else:
-            # PostgreSQL 10-15: no written_lsn/flushed_lsn columns
+            # PostgreSQL 12: received_lsn (renamed to flushed_lsn in 13), no written_lsn
             return """
             SELECT 
                 pid,
                 status,
                 receive_start_lsn,
                 receive_start_tli,
-                NULL::text as written_lsn,
-                NULL::text as flushed_lsn,
+                NULL::pg_lsn as written_lsn,
+                received_lsn as flushed_lsn,
                 received_tli,
                 last_msg_send_time,
                 last_msg_receipt_time,
