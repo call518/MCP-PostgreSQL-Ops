@@ -4,6 +4,12 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [3.5.7](https://github.com/call518/MCP-PostgreSQL-Ops/compare/3.5.6...3.5.7) - 2026-12-13
+
+- test: run pooler and standby tests in the one-command test run ([af1e7ec](https://github.com/call518/MCP-PostgreSQL-Ops/commit/af1e7ec4359974414cd6d8db525fc55b9a76cd32))
+- test(poolers): run every tool through PgBouncer, Pgpool-II and ProxySQL ([6641ac4](https://github.com/call518/MCP-PostgreSQL-Ops/commit/6641ac4e952a45fc1f948a5f072e1d8e698fc782))
+- fix(tools): never wait on locks, size by OID with estimates, follow extension versions ([0c3f86a](https://github.com/call518/MCP-PostgreSQL-Ops/commit/0c3f86ac368830a8dd7fb1ff999ae434df468da4))
+
 ## [3.5.6](https://github.com/call518/MCP-PostgreSQL-Ops/compare/3.5.5...3.5.6) - 2026-12-12
 
 - Fix LICENSE ([c76c206](https://github.com/call518/MCP-PostgreSQL-Ops/commit/c76c206486430524114c26c9994b82413c0efa1a))
