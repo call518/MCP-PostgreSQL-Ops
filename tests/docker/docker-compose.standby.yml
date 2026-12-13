@@ -1,39 +1,153 @@
-# A streaming standby of the pg18 service of docker-compose.test.yml.
-# tests/conftest.py starts and removes it together with that file; by hand:
+# A streaming standby of each PostgreSQL service of docker-compose.test.yml
+# (pgNN-standby, host port 55NN). tests/conftest.py starts and removes them
+# together with that file; by hand:
 #   docker compose -f tests/docker/docker-compose.test.yml \
 #     -f tests/docker/docker-compose.standby.yml up -d --wait
+# Each standby is a pg_basebackup copy of its primary, started with the
+# primary's settings (STANDBY_OPTIONS). The primaries get an init script that
+# allows replication connections.
+
+x-standby: &standby
+  user: postgres
+  # The primary accepts TCP connections only after its init scripts have run.
+  entrypoint:
+    - sh
+    - -c
+    - |
+      until pg_basebackup -h "$$PRIMARY" -U postgres -D "$$PGDATA" -R -X stream; do
+        rm -rf "$$PGDATA"; sleep 2
+      done
+      chmod 700 "$$PGDATA"
+      exec postgres -D "$$PGDATA" $$STANDBY_OPTIONS
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U postgres"]
+    interval: 3s
+    timeout: 3s
+    retries: 40
+
 services:
+  pg12:
+    volumes:
+      - ./replication-hba.sh:/docker-entrypoint-initdb.d/zz-replication-hba.sh:ro
+
+  pg13:
+    volumes:
+      - ./replication-hba.sh:/docker-entrypoint-initdb.d/zz-replication-hba.sh:ro
+
+  pg14:
+    volumes:
+      - ./replication-hba.sh:/docker-entrypoint-initdb.d/zz-replication-hba.sh:ro
+
+  pg15:
+    volumes:
+      - ./replication-hba.sh:/docker-entrypoint-initdb.d/zz-replication-hba.sh:ro
+
+  pg16:
+    volumes:
+      - ./replication-hba.sh:/docker-entrypoint-initdb.d/zz-replication-hba.sh:ro
+
+  pg17:
+    volumes:
+      - ./replication-hba.sh:/docker-entrypoint-initdb.d/zz-replication-hba.sh:ro
+
   pg18:
     volumes:
       - ./replication-hba.sh:/docker-entrypoint-initdb.d/zz-replication-hba.sh:ro
 
-  pg18-standby:
-    image: postgres:18-alpine
-    user: postgres
+  pg12-standby:
+    <<: *standby
+    image: postgres:12-alpine
     environment:
       PGPASSWORD: testpass
-      PGDATA: /var/lib/postgresql/18/docker
-    # pg18 accepts TCP connections only after its init scripts have run.
-    entrypoint:
-      - sh
-      - -c
-      - |
-        until pg_basebackup -h pg18 -U postgres -D "$$PGDATA" -R -X stream; do
-          rm -rf "$$PGDATA"; sleep 2
-        done
-        chmod 700 "$$PGDATA"
-        exec postgres -D "$$PGDATA" \
-          -c shared_preload_libraries=pg_stat_statements \
-          -c pg_stat_statements.track=all \
-          -c track_io_timing=on \
-          -c summarize_wal=on
+      PGDATA: /var/lib/postgresql/standby
+      PRIMARY: pg12
+      STANDBY_OPTIONS: "-c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c track_activities=on -c track_counts=on -c track_io_timing=on"
     ports:
-      - "127.0.0.1:5428:5432"
+      - "127.0.0.1:5512:5432"
+    depends_on:
+      pg12:
+        condition: service_healthy
+
+  pg13-standby:
+    <<: *standby
+    image: postgres:13-alpine
+    environment:
+      PGPASSWORD: testpass
+      PGDATA: /var/lib/postgresql/standby
+      PRIMARY: pg13
+      STANDBY_OPTIONS: "-c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c track_activities=on -c track_counts=on -c track_io_timing=on"
+    ports:
+      - "127.0.0.1:5513:5432"
+    depends_on:
+      pg13:
+        condition: service_healthy
+
+  pg14-standby:
+    <<: *standby
+    image: postgres:14-alpine
+    environment:
+      PGPASSWORD: testpass
+      PGDATA: /var/lib/postgresql/standby
+      PRIMARY: pg14
+      STANDBY_OPTIONS: "-c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c track_activities=on -c track_counts=on -c track_io_timing=on"
+    ports:
+      - "127.0.0.1:5514:5432"
+    depends_on:
+      pg14:
+        condition: service_healthy
+
+  pg15-standby:
+    <<: *standby
+    image: postgres:15-alpine
+    environment:
+      PGPASSWORD: testpass
+      PGDATA: /var/lib/postgresql/standby
+      PRIMARY: pg15
+      STANDBY_OPTIONS: "-c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c track_activities=on -c track_counts=on -c track_io_timing=on"
+    ports:
+      - "127.0.0.1:5515:5432"
+    depends_on:
+      pg15:
+        condition: service_healthy
+
+  pg16-standby:
+    <<: *standby
+    image: postgres:16-alpine
+    environment:
+      PGPASSWORD: testpass
+      PGDATA: /var/lib/postgresql/standby
+      PRIMARY: pg16
+      STANDBY_OPTIONS: "-c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c track_activities=on -c track_counts=on -c track_io_timing=on"
+    ports:
+      - "127.0.0.1:5516:5432"
+    depends_on:
+      pg16:
+        condition: service_healthy
+
+  pg17-standby:
+    <<: *standby
+    image: postgres:17-alpine
+    environment:
+      PGPASSWORD: testpass
+      PGDATA: /var/lib/postgresql/standby
+      PRIMARY: pg17
+      STANDBY_OPTIONS: "-c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c track_activities=on -c track_counts=on -c track_io_timing=on -c summarize_wal=on"
+    ports:
+      - "127.0.0.1:5517:5432"
+    depends_on:
+      pg17:
+        condition: service_healthy
+
+  pg18-standby:
+    <<: *standby
+    image: postgres:18-alpine
+    environment:
+      PGPASSWORD: testpass
+      PGDATA: /var/lib/postgresql/standby
+      PRIMARY: pg18
+      STANDBY_OPTIONS: "-c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c track_activities=on -c track_counts=on -c track_io_timing=on -c summarize_wal=on"
+    ports:
+      - "127.0.0.1:5518:5432"
     depends_on:
       pg18:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 3s
-      timeout: 3s
-      retries: 40

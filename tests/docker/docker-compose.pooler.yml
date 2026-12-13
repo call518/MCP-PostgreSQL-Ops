@@ -1,65 +1,282 @@
-# Connection poolers in front of the pg18 service of docker-compose.test.yml.
-# tests/conftest.py starts and removes them together with that file; by hand:
+# Connection poolers in front of each PostgreSQL service of
+# docker-compose.test.yml: PgBouncer (transaction pooling), Pgpool-II (raw
+# mode) and ProxySQL, one of each per version. tests/conftest.py starts and
+# removes them together with that file; by hand:
 #   docker compose -f tests/docker/docker-compose.test.yml \
 #     -f tests/docker/docker-compose.pooler.yml up -d --wait
+# Host ports: PgBouncer 64NN, Pgpool-II 99NN, ProxySQL 61NN (NN = major version).
 # PgBouncer and Pgpool-II are the official alpine image plus the Alpine
-# package; ProxySQL is the image its project publishes.
+# package; ProxySQL is the image its project publishes. Each container fills
+# the backend service name (BACKEND) into its configuration template.
+
+x-pgbouncer: &pgbouncer
+  image: test-mcp-postgresql-ops-pgbouncer:local
+  build:
+    dockerfile_inline: |
+      FROM alpine:3.22
+      RUN apk add --no-cache pgbouncer
+  user: nobody
+  command:
+    - sh
+    - -c
+    - |
+      sed "s/@BACKEND@/$$BACKEND/" /etc/pgbouncer/pgbouncer.ini.template > /tmp/pgbouncer.ini
+      exec pgbouncer /tmp/pgbouncer.ini
+  volumes:
+    - ./pooler/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini.template:ro
+    - ./pooler/userlist.txt:/etc/pgbouncer/userlist.txt:ro
+  healthcheck:
+    test: ["CMD-SHELL", "nc -z 127.0.0.1 6432"]
+    interval: 3s
+    timeout: 3s
+    retries: 10
+
+x-pgpool: &pgpool
+  image: test-mcp-postgresql-ops-pgpool:local
+  build:
+    dockerfile_inline: |
+      FROM alpine:3.22
+      RUN apk add --no-cache pgpool
+  user: postgres
+  command:
+    - sh
+    - -c
+    - |
+      sed "s/@BACKEND@/$$BACKEND/" /etc/pgpool/pgpool.conf.template > /tmp/pgpool.conf
+      exec pgpool -n -f /tmp/pgpool.conf -a /etc/pgpool/pool_hba.conf -F /etc/pgpool/pcp.conf
+  volumes:
+    - ./pooler/pgpool.conf:/etc/pgpool/pgpool.conf.template:ro
+    - ./pooler/pool_hba.conf:/etc/pgpool/pool_hba.conf:ro
+    - ./pooler/pool_passwd:/etc/pgpool/pool_passwd:ro
+  healthcheck:
+    test: ["CMD-SHELL", "nc -z 127.0.0.1 9999"]
+    interval: 3s
+    timeout: 3s
+    retries: 10
+
+x-proxysql: &proxysql
+  image: proxysql/proxysql:3.0.13
+  command:
+    - sh
+    - -c
+    - |
+      sed "s/@BACKEND@/$$BACKEND/" /etc/proxysql.cnf.template > /tmp/proxysql.cnf
+      exec proxysql -f --idle-threads -c /tmp/proxysql.cnf -D /var/lib/proxysql
+  volumes:
+    - ./pooler/proxysql.cnf:/etc/proxysql.cnf.template:ro
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6133"]
+    interval: 3s
+    timeout: 3s
+    retries: 10
+
 services:
-  pgbouncer:
-    build:
-      dockerfile_inline: |
-        FROM alpine:3.22
-        RUN apk add --no-cache pgbouncer
-    user: nobody
-    command: ["pgbouncer", "/etc/pgbouncer/pgbouncer.ini"]
+  pgbouncer-pg12:
+    <<: *pgbouncer
+    environment:
+      BACKEND: pg12
+    ports:
+      - "127.0.0.1:6412:6432"
+    depends_on:
+      pg12:
+        condition: service_healthy
+
+  pgbouncer-pg13:
+    <<: *pgbouncer
+    environment:
+      BACKEND: pg13
+    ports:
+      - "127.0.0.1:6413:6432"
+    depends_on:
+      pg13:
+        condition: service_healthy
+
+  pgbouncer-pg14:
+    <<: *pgbouncer
+    environment:
+      BACKEND: pg14
+    ports:
+      - "127.0.0.1:6414:6432"
+    depends_on:
+      pg14:
+        condition: service_healthy
+
+  pgbouncer-pg15:
+    <<: *pgbouncer
+    environment:
+      BACKEND: pg15
+    ports:
+      - "127.0.0.1:6415:6432"
+    depends_on:
+      pg15:
+        condition: service_healthy
+
+  pgbouncer-pg16:
+    <<: *pgbouncer
+    environment:
+      BACKEND: pg16
+    ports:
+      - "127.0.0.1:6416:6432"
+    depends_on:
+      pg16:
+        condition: service_healthy
+
+  pgbouncer-pg17:
+    <<: *pgbouncer
+    environment:
+      BACKEND: pg17
+    ports:
+      - "127.0.0.1:6417:6432"
+    depends_on:
+      pg17:
+        condition: service_healthy
+
+  pgbouncer-pg18:
+    <<: *pgbouncer
+    environment:
+      BACKEND: pg18
     ports:
       - "127.0.0.1:6418:6432"
-    volumes:
-      - ./pooler/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
-      - ./pooler/userlist.txt:/etc/pgbouncer/userlist.txt:ro
     depends_on:
       pg18:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 6432"]
-      interval: 3s
-      timeout: 3s
-      retries: 10
 
-  pgpool:
-    build:
-      dockerfile_inline: |
-        FROM alpine:3.22
-        RUN apk add --no-cache pgpool
-    user: postgres
-    command: ["pgpool", "-n", "-f", "/etc/pgpool/pgpool.conf",
-              "-a", "/etc/pgpool/pool_hba.conf", "-F", "/etc/pgpool/pcp.conf"]
+  pgpool-pg12:
+    <<: *pgpool
+    environment:
+      BACKEND: pg12
+    ports:
+      - "127.0.0.1:9912:9999"
+    depends_on:
+      pg12:
+        condition: service_healthy
+
+  pgpool-pg13:
+    <<: *pgpool
+    environment:
+      BACKEND: pg13
+    ports:
+      - "127.0.0.1:9913:9999"
+    depends_on:
+      pg13:
+        condition: service_healthy
+
+  pgpool-pg14:
+    <<: *pgpool
+    environment:
+      BACKEND: pg14
+    ports:
+      - "127.0.0.1:9914:9999"
+    depends_on:
+      pg14:
+        condition: service_healthy
+
+  pgpool-pg15:
+    <<: *pgpool
+    environment:
+      BACKEND: pg15
+    ports:
+      - "127.0.0.1:9915:9999"
+    depends_on:
+      pg15:
+        condition: service_healthy
+
+  pgpool-pg16:
+    <<: *pgpool
+    environment:
+      BACKEND: pg16
+    ports:
+      - "127.0.0.1:9916:9999"
+    depends_on:
+      pg16:
+        condition: service_healthy
+
+  pgpool-pg17:
+    <<: *pgpool
+    environment:
+      BACKEND: pg17
+    ports:
+      - "127.0.0.1:9917:9999"
+    depends_on:
+      pg17:
+        condition: service_healthy
+
+  pgpool-pg18:
+    <<: *pgpool
+    environment:
+      BACKEND: pg18
     ports:
       - "127.0.0.1:9918:9999"
-    volumes:
-      - ./pooler/pgpool.conf:/etc/pgpool/pgpool.conf:ro
-      - ./pooler/pool_hba.conf:/etc/pgpool/pool_hba.conf:ro
-      - ./pooler/pool_passwd:/etc/pgpool/pool_passwd:ro
     depends_on:
       pg18:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 9999"]
-      interval: 3s
-      timeout: 3s
-      retries: 10
 
-  proxysql:
-    image: proxysql/proxysql:3.0.13
+  proxysql-pg12:
+    <<: *proxysql
+    environment:
+      BACKEND: pg12
     ports:
-      - "127.0.0.1:6138:6133"
-    volumes:
-      - ./pooler/proxysql.cnf:/etc/proxysql.cnf:ro
+      - "127.0.0.1:6112:6133"
+    depends_on:
+      pg12:
+        condition: service_healthy
+
+  proxysql-pg13:
+    <<: *proxysql
+    environment:
+      BACKEND: pg13
+    ports:
+      - "127.0.0.1:6113:6133"
+    depends_on:
+      pg13:
+        condition: service_healthy
+
+  proxysql-pg14:
+    <<: *proxysql
+    environment:
+      BACKEND: pg14
+    ports:
+      - "127.0.0.1:6114:6133"
+    depends_on:
+      pg14:
+        condition: service_healthy
+
+  proxysql-pg15:
+    <<: *proxysql
+    environment:
+      BACKEND: pg15
+    ports:
+      - "127.0.0.1:6115:6133"
+    depends_on:
+      pg15:
+        condition: service_healthy
+
+  proxysql-pg16:
+    <<: *proxysql
+    environment:
+      BACKEND: pg16
+    ports:
+      - "127.0.0.1:6116:6133"
+    depends_on:
+      pg16:
+        condition: service_healthy
+
+  proxysql-pg17:
+    <<: *proxysql
+    environment:
+      BACKEND: pg17
+    ports:
+      - "127.0.0.1:6117:6133"
+    depends_on:
+      pg17:
+        condition: service_healthy
+
+  proxysql-pg18:
+    <<: *proxysql
+    environment:
+      BACKEND: pg18
+    ports:
+      - "127.0.0.1:6118:6133"
     depends_on:
       pg18:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6133"]
-      interval: 3s
-      timeout: 3s
-      retries: 10

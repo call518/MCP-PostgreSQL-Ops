@@ -3,6 +3,56 @@
 Records of checks actually run against this repository. Each entry states what
 was verified and what was not.
 
+## 2026-12-13: Poolers and standbys for every PostgreSQL version; version gates checked against catalogs (local tests)
+
+- **Base commit**: `6eb8262`, with the uncommitted changes below
+- **Environment**: Python 3.12.11 via `uv`, Docker Compose v5.8.1, images
+  `postgres:{12..18}-alpine`, PgBouncer 1.24.0 and Pgpool-II 4.6.8 from
+  `alpine:3.22`, `proxysql/proxysql:3.0.13`
+- **Changes under test**:
+  - The pooler and standby tests ran only for PostgreSQL 18. Now every version
+    has a PgBouncer (host port 64NN), a Pgpool-II (99NN), a ProxySQL (61NN) and
+    a streaming standby (55NN), 35 containers with PG 12–18; the pooler
+    configurations are templates filled with the backend service name.
+  - The primaries allow replication with the authentication method the image
+    uses for other remote connections (md5 up to PostgreSQL 13, scram-sha-256
+    from 14). With `scram-sha-256` for all, the PostgreSQL 12 standby failed:
+    `password authentication failed for user "postgres"`.
+  - Fixed version gates. Every `PostgreSQLVersion` property was compared with
+    the catalogs of PostgreSQL 12–18 (16 properties × 7 versions; the
+    `pg_stat_statements` column property was left out because it follows the
+    extension version). Two did not match: `has_enhanced_wal_receiver`
+    (`written_lsn`, `flushed_lsn`) and `has_parallel_leader_tracking`
+    (`leader_pid`) were 16+ and 14+, but the columns exist from 13. The WAL
+    receiver of a PostgreSQL 13–15 standby therefore showed `None` for both
+    LSNs; PostgreSQL 12 now shows `received_lsn` as `flushed_lsn`.
+  - New tests: every gate against the catalogs of each version, WAL receiver
+    LSNs on each standby, the primary listing its standby, and WAL receiver
+    queries per version (unit).
+  - `TestRunningVacuumProgress` waited only until the table name appeared, which
+    the query text already contains; it now waits for the progress row. It
+    failed once in CI on PostgreSQL 12 (`target_table: not started`).
+
+Commands and results:
+
+```bash
+uv run pytest -q
+# 2073 passed, 35 skipped in 302.05s (skips: PG 17+/18+ only tests on older versions)
+# afterwards: no test containers and no network left
+uv run pytest tests/test_tools_integration.py -q -k TestRunningVacuumProgress   # 10 times
+# 7 passed each time (70 runs)
+```
+
+Not verified:
+
+- The CI integration job with these changes (it starts only
+  `docker-compose.test.yml`, so the pooler and standby tests are expected to be
+  skipped there).
+- `pg_stat_monitor`, which the test stack does not install; its query selects
+  `total_exec_time` or `total_time` by server version, not by the extension
+  version (see the report of this change).
+- Lint (`ruff` is not installed in the project environment).
+
 ## 2026-12-13: One `uv run pytest` runs the pooler and standby tests (local tests)
 
 - **Base commit**: `6641ac4`, with the uncommitted changes below

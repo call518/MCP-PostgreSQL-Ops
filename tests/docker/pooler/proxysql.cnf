@@ -1,4 +1,5 @@
-# ProxySQL in front of the pg18 test service (PostgreSQL protocol, port 6133).
+# ProxySQL in front of one test PostgreSQL service (PostgreSQL protocol, port 6133).
+# @BACKEND@ is replaced with the service name when the container starts.
 # Test-only settings: the credentials are the test stack's. The backend
 # monitor is off because the test stack has no monitor user.
 datadir="/var/lib/proxysql"
@@ -11,7 +12,7 @@ pgsql_variables=
 
 pgsql_servers=
 (
-    { address="pg18", port=5432, hostgroup=0, max_connections=20 }
+    { address="@BACKEND@", port=5432, hostgroup=0, max_connections=20 }
 )
 
 pgsql_users=

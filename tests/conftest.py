@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 DOCKER_DIR = Path(__file__).parent / "docker"
 DOCKER_COMPOSE_FILE = str(DOCKER_DIR / "docker-compose.test.yml")
-# Poolers in front of pg18 and a standby of pg18, started with the PG stack.
+# Poolers in front of and a standby of every PG version, started with the PG stack.
 DOCKER_COMPOSE_POOLER_FILE = str(DOCKER_DIR / "docker-compose.pooler.yml")
 DOCKER_COMPOSE_STANDBY_FILE = str(DOCKER_DIR / "docker-compose.standby.yml")
 DOCKER_COMPOSE = [
@@ -34,10 +34,11 @@ PG_VERSIONS = [
     (18, 5418),
 ]
 
-# Host ports of the services in the pooler and standby compose files
-POOLER_PORTS = {"pgbouncer": 6418, "pgpool": 9918, "proxysql": 6138}
-STANDBY_PORT = 5428
-PRIMARY_PORT = 5418
+# Host ports of the services in the pooler and standby compose files:
+# base + major version (PgBouncer 6412-6418, Pgpool-II 9912-9918,
+# ProxySQL 6112-6118, standbys 5512-5518).
+POOLER_PORT_BASES = {"pgbouncer": 6400, "pgpool": 9900, "proxysql": 6100}
+STANDBY_PORT_BASE = 5500
 
 PG_USER = "postgres"
 PG_PASSWORD = "testpass"
@@ -129,7 +130,7 @@ def docker_compose_pg():
 
     print(
         "\n[conftest] Starting test PostgreSQL containers "
-        "(PG 12-18, poolers and a standby for PG 18)..."
+        "(PG 12-18, with poolers and a standby for each)..."
     )
     try:
         subprocess.run([*DOCKER_COMPOSE, "up", "-d", "--wait"], check=True)

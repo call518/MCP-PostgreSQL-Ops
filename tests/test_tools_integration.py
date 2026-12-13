@@ -727,9 +727,11 @@ class TestRunningVacuumProgress:
             await vac.execute("SET vacuum_cost_delay = 20; SET vacuum_cost_limit = 1")
             task = asyncio.create_task(vac.execute("VACUUM vacchk.v"))
             result = ""
+            # The query text shows up before pg_stat_progress_vacuum has a row
+            # ("not started"); wait for the progress row.
             for _ in range(50):
                 result = await get_running_vacuum_operations(database_name="testdb")
-                if "vacchk.v" in result:
+                if "vacchk.v" in result and "not started" not in result:
                     break
                 await asyncio.sleep(0.2)
             assert_tool_result(result, "get_running_vacuum_operations")
@@ -790,18 +792,17 @@ class TestPgStatStatementsPerDatabase:
 
 
 # ============================================================
-# Through connection poolers and on a standby (PostgreSQL 18)
+# Through connection poolers and on standbys (every PG version)
 # ============================================================
 # Services of tests/docker/docker-compose.pooler.yml and
-# docker-compose.standby.yml, started by the
-# docker_compose_pg fixture. A service that is not reachable is skipped.
+# docker-compose.standby.yml, started by the docker_compose_pg fixture: for
+# each PG version a PgBouncer, a Pgpool-II, a ProxySQL and a standby. A
+# service that is not reachable is skipped.
 #
 # PgBouncer in transaction pooling mode rejects startup parameters such as
 # lock_timeout and hands each transaction to any server connection, and
 # ProxySQL ignores them, so execute_query sets lock_timeout with SET LOCAL
 # inside its own transaction.
-
-import os  # noqa: E402
 
 import mcp_postgresql_ops.version_compat as _version_compat  # noqa: E402
 from tests.conftest import (  # noqa: E402
@@ -809,12 +810,15 @@ from tests.conftest import (  # noqa: E402
     PG_HOST,
     PG_PASSWORD,
     PG_USER,
-    POOLER_PORTS,
-    PRIMARY_PORT,
-    STANDBY_PORT,
+    PG_VERSIONS,
+    POOLER_PORT_BASES,
+    STANDBY_PORT_BASE,
     is_pg_available,
 )
 
+MAJORS = [major for major, _ in PG_VERSIONS]
+PRIMARY_PORTS = dict(PG_VERSIONS)
+POOLERS = list(POOLER_PORT_BASES)
 TOOL_NAMES = [tool.name for tool in asyncio.run(_mcp_main.mcp.list_tools())]
 # Required arguments; every other parameter keeps its default.
 REQUIRED_ARGS = {
@@ -835,10 +839,19 @@ ANALYZE poolchk.held;
 """
 
 
-def _use_server(monkeypatch, name, port):
+def _port(major, kind):
+    if kind == "standby":
+        return STANDBY_PORT_BASE + major
+    if kind == "primary":
+        return PRIMARY_PORTS[major]
+    return POOLER_PORT_BASES[kind] + major
+
+
+def _use_server(monkeypatch, major, kind):
     """Point the tools at a test-stack service; skip it when it is not reachable."""
+    port = _port(major, kind)
     if not is_pg_available(port):
-        pytest.skip(f"{name} not available on port {port}")
+        pytest.skip(f"PG{major} {kind} not available on port {port}")
     monkeypatch.setattr(_functions, "POSTGRES_CONFIG", {
         "host": PG_HOST, "port": port, "user": PG_USER,
         "password": PG_PASSWORD, "database": PG_DB,
@@ -846,34 +859,26 @@ def _use_server(monkeypatch, name, port):
     monkeypatch.setattr(_version_compat, "_cached_version", None)
 
 
-def _use_replication_server(monkeypatch, env_name, port):
-    """Standby or primary: MCP_TEST_STANDBY_PORT / MCP_TEST_PRIMARY_PORT point at
-    another server, with user, password and host from the POSTGRES_* variables."""
-    if os.environ.get(env_name):
-        monkeypatch.setitem(_functions.POSTGRES_CONFIG, "port", int(os.environ[env_name]))
-        monkeypatch.setattr(_version_compat, "_cached_version", None)
-        return
-    _use_server(monkeypatch, env_name, port)
+def _params(kinds):
+    return [pytest.param((major, kind), id=f"PG{major}-{kind}") for major in MAJORS for kind in kinds]
 
 
-@pytest.fixture(params=[*POOLER_PORTS, "standby"])
-def pg18_target(request, monkeypatch):
-    """A pooler in front of pg18, or the pg18 standby."""
-    if request.param == "standby":
-        _use_replication_server(monkeypatch, "MCP_TEST_STANDBY_PORT", STANDBY_PORT)
-    else:
-        _use_server(monkeypatch, request.param, POOLER_PORTS[request.param])
-    return request.param
+@pytest.fixture(params=_params([*POOLERS, "standby"]))
+def pooler_or_standby(request, monkeypatch):
+    major, kind = request.param
+    _use_server(monkeypatch, major, kind)
+    return major, kind
 
 
-@pytest.fixture(params=list(POOLER_PORTS))
+@pytest.fixture(params=_params(POOLERS))
 def pooler(request, monkeypatch):
-    _use_server(monkeypatch, request.param, POOLER_PORTS[request.param])
-    return request.param
+    major, kind = request.param
+    _use_server(monkeypatch, major, kind)
+    return major, kind
 
 
 @pytest.mark.parametrize("tool_name", TOOL_NAMES)
-async def test_tool_works_through_pooler_and_on_standby(pg18_target, tool_name):
+async def test_tool_works_through_pooler_and_on_standby(pooler_or_standby, tool_name):
     result = await _call(_fn(tool_name), **REQUIRED_ARGS.get(tool_name, {}))
     expected = EXPECTED_ERRORS.get(tool_name)
     if expected:
@@ -923,17 +928,100 @@ class TestPoolers:
                 await conn.close()
 
 
+@pytest.mark.parametrize("major", MAJORS, ids=[f"PG{m}" for m in MAJORS])
 class TestStandby:
-    """get_wal_status must work on a standby (pg_current_wal_lsn() errors during recovery)."""
+    """Replication tools on each standby and its primary
+    (pg_current_wal_lsn() errors during recovery)."""
 
-    async def test_get_wal_status_on_standby(self, monkeypatch):
-        _use_replication_server(monkeypatch, "MCP_TEST_STANDBY_PORT", STANDBY_PORT)
+    async def test_get_wal_status_on_standby(self, monkeypatch, major):
+        _use_server(monkeypatch, major, "standby")
         result = await _call(get_wal_status)
         assert "Error retrieving" not in result, result
         assert "Recovery (Standby)" in result
 
-    async def test_get_wal_status_on_primary(self, monkeypatch):
-        _use_replication_server(monkeypatch, "MCP_TEST_PRIMARY_PORT", PRIMARY_PORT)
+    async def test_get_wal_status_on_primary(self, monkeypatch, major):
+        _use_server(monkeypatch, major, "primary")
         result = await _call(get_wal_status)
         assert "Error retrieving" not in result, result
         assert "Primary" in result
+
+    async def test_wal_receiver_reports_lsns_on_standby(self, monkeypatch, major):
+        _use_server(monkeypatch, major, "standby")
+        result = await _call(get_replication_status)
+        assert_tool_result(result, "get_replication_status")
+        receiver = result.split("WAL Receiver Status (Standby Side)", 1)[-1]
+        assert "status: streaming" in receiver, result
+        assert "flushed_lsn: None" not in receiver, result
+        if major >= 13:  # written_lsn does not exist before PostgreSQL 13
+            assert "written_lsn: None" not in receiver, result
+
+    async def test_primary_lists_its_standby(self, monkeypatch, major):
+        _use_server(monkeypatch, major, "primary")
+        result = await _call(get_replication_status)
+        assert_tool_result(result, "get_replication_status")
+        assert "streaming" in result, result
+
+
+# ============================================================
+# Version gates match the catalogs of each PG version
+# ============================================================
+
+# Each PostgreSQLVersion property and the catalog object whose existence it claims.
+# has_pg_stat_statements_exec_time is left out: those columns depend on the
+# installed extension version, not on the server's catalogs.
+VERSION_GATE_SQL = {
+    "has_pg_stat_io": "to_regclass('pg_stat_io') IS NOT NULL",
+    "has_enhanced_wal_receiver": (
+        "(SELECT count(*) = 2 FROM pg_attribute WHERE attrelid = 'pg_stat_wal_receiver'::regclass"
+        " AND attname IN ('written_lsn', 'flushed_lsn'))"
+    ),
+    "has_replication_slot_stats": "to_regclass('pg_stat_replication_slots') IS NOT NULL",
+    "has_parallel_leader_tracking": (
+        "EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'pg_stat_activity'::regclass"
+        " AND attname = 'leader_pid')"
+    ),
+    "has_replication_slot_wal_status": (
+        "(SELECT count(*) = 2 FROM pg_attribute WHERE attrelid = 'pg_replication_slots'::regclass"
+        " AND attname IN ('wal_status', 'safe_wal_size'))"
+    ),
+    "has_table_stats_ins_since_vacuum": (
+        "EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'pg_stat_user_tables'::regclass"
+        " AND attname = 'n_ins_since_vacuum')"
+    ),
+    "has_checkpointer_view": "to_regclass('pg_stat_checkpointer') IS NOT NULL",
+    "has_replication_slot_invalidation": (
+        "(SELECT count(*) = 2 FROM pg_attribute WHERE attrelid = 'pg_replication_slots'::regclass"
+        " AND attname IN ('invalidation_reason', 'inactive_since'))"
+    ),
+    "has_pg_wait_events": "to_regclass('pg_wait_events') IS NOT NULL",
+    "has_wal_summarizer": "to_regproc('pg_get_wal_summarizer_state') IS NOT NULL",
+    "has_pg_stat_io_bytes": (
+        "EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('pg_stat_io')"
+        " AND attname = 'read_bytes')"
+    ),
+    "has_vacuum_time_columns": (
+        "EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'pg_stat_user_tables'::regclass"
+        " AND attname = 'total_vacuum_time')"
+    ),
+    "has_pg_aios": "to_regclass('pg_aios') IS NOT NULL",
+    "has_per_backend_io": "to_regproc('pg_stat_get_backend_io') IS NOT NULL",
+    "has_parallel_worker_stats": (
+        "EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'pg_stat_database'::regclass"
+        " AND attname = 'parallel_workers_to_launch')"
+    ),
+    "has_checkpointer_v18": (
+        "(SELECT count(*) = 2 FROM pg_attribute WHERE attrelid = to_regclass('pg_stat_checkpointer')"
+        " AND attname IN ('num_done', 'slru_written'))"
+    ),
+}
+
+
+@pytest.mark.parametrize("gate", VERSION_GATE_SQL)
+async def test_version_gate_matches_catalog(setup_env, gate):
+    major, _ = setup_env
+    conn = await _connect()
+    try:
+        exists = await conn.fetchval(f"SELECT {VERSION_GATE_SQL[gate]}")
+    finally:
+        await conn.close()
+    assert getattr(_version_compat.PostgreSQLVersion(major, 0, 0), gate) is exists

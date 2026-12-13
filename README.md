@@ -1301,7 +1301,7 @@ There are two suites:
 
 | File | Suite | What it checks |
 |------|-------|----------------|
-| `test_tools_integration.py` | Integration | Every tool on PostgreSQL 12–18: core tools, version-gated tools and version-specific columns, foreign keys scoped to their schema, sizes of tables locked by another session (`locked` with estimates, no waiting), measured and estimated sizes against the catalog, a `pg_monitor` role without schema access, inheritance and constraint status (`NOT VALID`, `NOT ENFORCED`), running VACUUM progress, and `pg_stat_statements` by extension version per database. On PostgreSQL 18: every tool through PgBouncer, Pgpool-II and ProxySQL and on a standby, lock handling and `lock_timeout` isolation through each pooler, and `get_wal_status` on the standby and the primary |
+| `test_tools_integration.py` | Integration | Every tool on PostgreSQL 12–18: core tools, version-gated tools and version-specific columns, each version gate against the catalogs of that version, foreign keys scoped to their schema, sizes of tables locked by another session (`locked` with estimates, no waiting), measured and estimated sizes against the catalog, a `pg_monitor` role without schema access, inheritance and constraint status (`NOT VALID`, `NOT ENFORCED`), running VACUUM progress, and `pg_stat_statements` by extension version per database. For each version also: every tool through PgBouncer, Pgpool-II and ProxySQL and on a streaming standby, lock handling and `lock_timeout` isolation through each pooler, `get_wal_status` on the standby and the primary, and WAL receiver and sender status of the replication pair |
 | `test_version_compat.py` | Unit | Version properties and comparisons for PostgreSQL 12–18, version detection (failures are raised, not cached), version-aware SQL, and `pg_stat_statements` columns chosen by extension version |
 | `test_execute_query_lock_timeout.py` | Unit | Every query runs in a transaction with `SET LOCAL lock_timeout`; a lock timeout is retried once, then raised; other errors are not retried; extension checks use the target database |
 | `test_quote_relation_names.py` | Unit | Table sizes are taken by OID through the lock-aware helpers, never from unquoted names or name-to-`regclass` casts |
@@ -1323,7 +1323,7 @@ There are two suites:
 | `test_changelog.py` | Unit | CHANGELOG generation from a faked git history |
 | `test_release.py` | Unit | Release version checks, release notes, GitHub release publication (without GitHub writes), and the MCPB manifest and workflow |
 
-`uv run pytest` automatically starts the Docker test containers, waits for them to be fully initialized, runs all tests, then tears everything down (`docker compose down -v`). The containers are PostgreSQL 12–18 (`tests/docker/docker-compose.test.yml`) and, for PostgreSQL 18, three connection poolers in front of it (`tests/docker/docker-compose.pooler.yml`) and a streaming standby (`tests/docker/docker-compose.standby.yml`). The poolers are PgBouncer in transaction pooling mode and Pgpool-II in raw mode, both built from `alpine:3.22` with the Alpine packages, and ProxySQL 3.0 (image `proxysql/proxysql:3.0.13`). The first run builds and pulls these images, which needs network access.
+`uv run pytest` automatically starts the Docker test containers, waits for them to be fully initialized, runs all tests, then tears everything down (`docker compose down -v`). The containers are PostgreSQL 12–18 (`tests/docker/docker-compose.test.yml`) and, for each version, three connection poolers in front of it (`tests/docker/docker-compose.pooler.yml`) and a streaming standby (`tests/docker/docker-compose.standby.yml`): 35 containers in all. The poolers are PgBouncer in transaction pooling mode and Pgpool-II in raw mode, both built from `alpine:3.22` with the Alpine packages, and ProxySQL 3.0 (image `proxysql/proxysql:3.0.13`). The first run builds and pulls these images, which needs network access.
 
 ```bash
 # Run all tests (unit + integration) — Docker is managed automatically
@@ -1339,7 +1339,7 @@ uv run pytest tests/test_tool_schema_null_defaults.py -v
 uv run pytest tests/test_tools_integration.py -v
 ```
 
-> **Note**: Docker must be running for integration tests. The test stack uses ports 5412–5418 (PG 12–18), 5428 (PG 18 standby), 6418 (PgBouncer), 9918 (Pgpool-II) and 6138 (ProxySQL).
+> **Note**: Docker must be running for integration tests. The test stack uses host ports 5412–5418 (PG 12–18), 5512–5518 (standbys), 6412–6418 (PgBouncer), 9912–9918 (Pgpool-II) and 6112–6118 (ProxySQL); the last two digits are the PostgreSQL major version.
 
 To run the integration tests without Docker, start PostgreSQL yourself on one or more of those ports (user `postgres`, password `testpass`, database `testdb` loaded with `tests/docker/init-test-db.sql`, `pg_stat_statements` preloaded) and set `MCP_TEST_SKIP_DOCKER=1`. Versions, poolers and the standby with no server on their port are skipped:
 
@@ -1348,7 +1348,7 @@ To run the integration tests without Docker, start PostgreSQL yourself on one or
 MCP_TEST_SKIP_DOCKER=1 uv run pytest tests/test_tools_integration.py -k PG16 -v
 ```
 
-If PostgreSQL 12–18 are already running, the containers are not started or removed, so the pooler and standby tests run only if those services are running too. To test `get_wal_status` against another standby or primary, set `MCP_TEST_STANDBY_PORT` or `MCP_TEST_PRIMARY_PORT`; host, user and password then come from the `POSTGRES_*` variables.
+If PostgreSQL 12–18 are already running, the containers are not started or removed, so the pooler and standby tests run only if those services are running too.
 
 ### Version Compatibility Testing
 
