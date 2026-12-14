@@ -178,9 +178,10 @@ async def _rollback_after_error(conn: asyncpg.Connection) -> None:
 async def execute_query(query: str, params: Optional[List] = None, database: str = None) -> List[Dict[str, Any]]:
     """Execute query and return results.
 
-    The query runs in a transaction with ``lock_timeout`` set to LOCK_TIMEOUT, so
-    it never waits indefinitely for a lock another session holds. A lock timeout
-    is retried once; a second one raises LockWaitTimeoutError.
+    The query runs in a READ ONLY transaction, so the server rejects any write,
+    with ``lock_timeout`` set to LOCK_TIMEOUT, so it never waits indefinitely for
+    a lock another session holds. A lock timeout is retried once; a second one
+    raises LockWaitTimeoutError.
 
     Args:
         query: SQL query to execute
@@ -193,8 +194,10 @@ async def execute_query(query: str, params: Optional[List] = None, database: str
         for attempt in range(1, LOCK_TIMEOUT_ATTEMPTS + 1):
             # SET LOCAL instead of a startup parameter or a session SET: poolers such
             # as PgBouncer reject unknown startup parameters, and in transaction
-            # pooling mode a session setting would leak to other clients.
-            await conn.execute(f"BEGIN; SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
+            # pooling mode a session setting would leak to other clients. For the
+            # same reason READ ONLY is set per transaction, not with
+            # default_transaction_read_only.
+            await conn.execute(f"BEGIN READ ONLY; SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
             try:
                 rows = await conn.fetch(query, *(params or []))
             except asyncpg.exceptions.LockNotAvailableError as e:

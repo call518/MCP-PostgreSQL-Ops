@@ -3,6 +3,40 @@
 Records of checks actually run against this repository. Each entry states what
 was verified and what was not.
 
+## 2026-12-14: Queries run in READ ONLY transactions (local tests)
+
+- **Base commit**: `26359f4`, with the uncommitted changes below
+- **Environment**: Python 3.12.11 via `uv`, Docker Compose v5.8.1, the test
+  stack of the 2026-12-13 entry (PostgreSQL 12–18 with PgBouncer, Pgpool-II,
+  ProxySQL and a standby each)
+- **Changes under test**:
+  - `execute_query` opens each transaction with `BEGIN READ ONLY` instead of
+    `BEGIN`, so the server rejects writes; read-only was enforced only by the
+    predefined SQL before. It is set per transaction, not with
+    `default_transaction_read_only`, because PgBouncer rejects unknown startup
+    parameters and a session setting would leak in transaction pooling.
+  - New integration test `test_queries_run_read_only` on the primary and
+    through each pooler for every version: the query's transaction is read-only,
+    `CREATE TEMP TABLE` fails with `ReadOnlySQLTransactionError`, and new
+    connections still show `transaction_read_only = off`.
+  - Server instructions, README and the unit test expectation updated.
+
+Commands and results:
+
+```bash
+uv run pytest tests --ignore=tests/test_tools_integration.py -q
+# 288 passed in 2.62s
+uv run pytest -q
+# 2101 passed, 35 skipped in 309.35s (28 new tests, none skipped; skips as before)
+# afterwards: no test containers left
+```
+
+Not verified:
+
+- The CI integration job with these changes.
+- `pg_stat_monitor`, which the test stack does not install.
+- Lint (`ruff` is not installed in the project environment).
+
 ## 2026-12-13: Poolers and standbys for every PostgreSQL version; version gates checked against catalogs (local tests)
 
 - **Base commit**: `6eb8262`, with the uncommitted changes below

@@ -802,7 +802,7 @@ class TestPgStatStatementsPerDatabase:
 # PgBouncer in transaction pooling mode rejects startup parameters such as
 # lock_timeout and hands each transaction to any server connection, and
 # ProxySQL ignores them, so execute_query sets lock_timeout with SET LOCAL
-# inside its own transaction.
+# inside its own READ ONLY transaction.
 
 import mcp_postgresql_ops.version_compat as _version_compat  # noqa: E402
 from tests.conftest import (  # noqa: E402
@@ -885,6 +885,22 @@ async def test_tool_works_through_pooler_and_on_standby(pooler_or_standby, tool_
         assert result.startswith("Error") and expected in result, result
         return
     assert_tool_result(result, tool_name)
+
+
+@pytest.mark.parametrize("server", _params(["primary", *POOLERS]))
+async def test_queries_run_read_only(server, monkeypatch):
+    """The server rejects writes, and READ ONLY does not reach other clients."""
+    _use_server(monkeypatch, *server)
+    rows = await _functions.execute_query("SHOW transaction_read_only")
+    assert rows == [{"transaction_read_only": "on"}]
+    with pytest.raises(asyncpg.exceptions.ReadOnlySQLTransactionError):
+        await _functions.execute_query("CREATE TEMP TABLE read_only_check (id int)")
+    for _ in range(8):
+        conn = await _connect()
+        try:
+            assert await conn.fetchval("SHOW transaction_read_only") == "off"
+        finally:
+            await conn.close()
 
 
 class TestPoolers:

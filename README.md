@@ -1238,7 +1238,7 @@ and reasoning settings.
 1. Use `limit` parameters to reduce result size
 2. Run monitoring during off-peak hours
 3. Check database load before running analysis
-4. Lock waits: every query runs in a transaction with `SET LOCAL lock_timeout = '2s'`
+4. Lock waits: every query runs in a `READ ONLY` transaction with `SET LOCAL lock_timeout = '2s'`
    and is retried once after a lock timeout. Size columns skip tables that another
    session holds or waits for an ACCESS EXCLUSIVE lock on (`locked`). A query that
    still waits for a lock returns an error after about 4 seconds instead of hanging;
@@ -1301,9 +1301,9 @@ There are two suites:
 
 | File | Suite | What it checks |
 |------|-------|----------------|
-| `test_tools_integration.py` | Integration | Every tool on PostgreSQL 12–18: core tools, version-gated tools and version-specific columns, each version gate against the catalogs of that version, foreign keys scoped to their schema, sizes of tables locked by another session (`locked` with estimates, no waiting), measured and estimated sizes against the catalog, a `pg_monitor` role without schema access, inheritance and constraint status (`NOT VALID`, `NOT ENFORCED`), running VACUUM progress, and `pg_stat_statements` by extension version per database. For each version also: every tool through PgBouncer, Pgpool-II and ProxySQL and on a streaming standby, lock handling and `lock_timeout` isolation through each pooler, `get_wal_status` on the standby and the primary, and WAL receiver and sender status of the replication pair |
+| `test_tools_integration.py` | Integration | Every tool on PostgreSQL 12–18: core tools, version-gated tools and version-specific columns, each version gate against the catalogs of that version, foreign keys scoped to their schema, sizes of tables locked by another session (`locked` with estimates, no waiting), measured and estimated sizes against the catalog, a `pg_monitor` role without schema access, inheritance and constraint status (`NOT VALID`, `NOT ENFORCED`), running VACUUM progress, and `pg_stat_statements` by extension version per database. For each version also: every tool through PgBouncer, Pgpool-II and ProxySQL and on a streaming standby, lock handling and `lock_timeout` isolation through each pooler, writes rejected by the `READ ONLY` transaction on the primary and through each pooler without reaching other clients, `get_wal_status` on the standby and the primary, and WAL receiver and sender status of the replication pair |
 | `test_version_compat.py` | Unit | Version properties and comparisons for PostgreSQL 12–18, version detection (failures are raised, not cached), version-aware SQL, and `pg_stat_statements` columns chosen by extension version |
-| `test_execute_query_lock_timeout.py` | Unit | Every query runs in a transaction with `SET LOCAL lock_timeout`; a lock timeout is retried once, then raised; other errors are not retried; extension checks use the target database |
+| `test_execute_query_lock_timeout.py` | Unit | Every query runs in a `READ ONLY` transaction with `SET LOCAL lock_timeout`; a lock timeout is retried once, then raised; other errors are not retried; extension checks use the target database |
 | `test_quote_relation_names.py` | Unit | Table sizes are taken by OID through the lock-aware helpers, never from unquoted names or name-to-`regclass` casts |
 | `test_relationship_type_filter.py` | Unit | `get_table_relationships` shows only the sections of `relationship_type` and rejects unknown values without querying |
 | `test_constraint_info_schema_join.py` | Unit | `get_table_schema_info` constraint and column-key queries are scoped to the requested table |

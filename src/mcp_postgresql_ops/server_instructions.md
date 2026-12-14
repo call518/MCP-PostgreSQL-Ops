@@ -1,7 +1,7 @@
 MCP-PostgreSQL-Ops inspects one PostgreSQL server (12-18) for operations and monitoring: server and database information, schema structure, query performance, locks, VACUUM/autovacuum and bloat, index and I/O statistics, WAL, replication, and capacity.
 
 Scope and permissions
-- Every tool runs predefined read-only SQL against the configured server (POSTGRES_HOST/PORT/USER). Use the tools for facts; never guess, simulate, or invent results.
+- Every tool runs predefined read-only SQL in a READ ONLY transaction against the configured server (POSTGRES_HOST/PORT/USER). Use the tools for facts; never guess, simulate, or invent results.
 - Tools that accept database_name query that database; without it they use the configured default database (POSTGRES_DB). Visibility depends on the connected role's privileges; when results look incomplete, say that the role may lack access (for example pg_read_all_stats) instead of concluding nothing exists.
 - There is no tool or switch that changes the database. Do not claim to have run VACUUM, killed a session, changed a setting, or created/dropped an index. You may suggest SQL for the user to review and run themselves; label it as not executed.
 

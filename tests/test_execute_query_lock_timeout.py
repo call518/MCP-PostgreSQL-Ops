@@ -1,6 +1,6 @@
 """execute_query never waits indefinitely for a lock — no database required.
 
-Each query runs in a transaction with SET LOCAL lock_timeout; a lock timeout is
+Each query runs in a READ ONLY transaction with SET LOCAL lock_timeout; a lock timeout is
 retried once, then raised; a failed rollback does not hide the query error.
 """
 from unittest.mock import AsyncMock, patch
@@ -28,7 +28,7 @@ def _executed(conn):
     return [c.args[0] for c in conn.execute.await_args_list]
 
 
-BEGIN = f"BEGIN; SET LOCAL lock_timeout = '{fn.LOCK_TIMEOUT}'"
+BEGIN = f"BEGIN READ ONLY; SET LOCAL lock_timeout = '{fn.LOCK_TIMEOUT}'"
 
 
 async def test_query_runs_in_transaction_with_lock_timeout():
