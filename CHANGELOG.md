@@ -4,6 +4,11 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [3.5.9](https://github.com/call518/MCP-PostgreSQL-Ops/compare/3.5.8...3.5.9) - 2026-12-14
+
+- feat(tools): run every query in a READ ONLY transaction ([e7373a7](https://github.com/call518/MCP-PostgreSQL-Ops/commit/e7373a71a9bdc83e02981eb653193b809348ad3d))
+- docs: explain how to read the test results in README ([26359f4](https://github.com/call518/MCP-PostgreSQL-Ops/commit/26359f46e7aea9e79f126bbd1b81bfba7bc5aa53))
+
 ## [3.5.8](https://github.com/call518/MCP-PostgreSQL-Ops/compare/3.5.7...3.5.8) - 2026-12-13
 
 - test: skip the primary's standby check when no standby is running ([fe8577a](https://github.com/call518/MCP-PostgreSQL-Ops/commit/fe8577aa55b3bf7c468401dce71bfd97a4e2acc7))
