@@ -4,6 +4,11 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [3.6.0](https://github.com/call518/MCP-PostgreSQL-Ops/compare/3.5.9...3.6.0) - 2026-12-18
+
+- docs: split README into docs/ guides, add Korean docs, drop unused templates ([7092422](https://github.com/call518/MCP-PostgreSQL-Ops/commit/70924229688c851576915068240fd8ca539f5586))
+- feat(tools): add get\_configuration\_advisor for settings checked against activity ([dccdde6](https://github.com/call518/MCP-PostgreSQL-Ops/commit/dccdde6dde1f2d255adf1e9277aff87e62be2270))
+
 ## [3.5.9](https://github.com/call518/MCP-PostgreSQL-Ops/compare/3.5.8...3.5.9) - 2026-12-14
 
 - feat(tools): run every query in a READ ONLY transaction ([e7373a7](https://github.com/call518/MCP-PostgreSQL-Ops/commit/e7373a71a9bdc83e02981eb653193b809348ad3d))
