@@ -1,3 +1,5 @@
+**English** | [Korean](validation.ko.md)
+
 # Validation Records
 
 Records of checks actually run against this repository. Each entry states what

@@ -1,3 +1,5 @@
+**English** | [Korean](CONTRIBUTING.ko.md)
+
 # Contributing to MCP PostgreSQL Operations
 
 Thank you for contributing. Bug fixes, new monitoring tools, tests, and
@@ -5,13 +7,13 @@ documentation improvements are all welcome.
 
 ## Reporting issues
 
-Open an issue with one of the templates: bug report, feature request,
-documentation, or question. For a bug, include the PostgreSQL version, the tool
+Open an issue for a bug report, feature request, documentation problem, or
+question. For a bug, include the PostgreSQL version, the tool
 and arguments you called, and the full output or error.
 
 Report security vulnerabilities privately through
 [GitHub Security Advisories](https://github.com/call518/MCP-PostgreSQL-Ops/security/advisories/new),
-not in a public issue. See [SECURITY.md](SECURITY.md).
+not in a public issue.
 
 ## Development setup
 
@@ -45,7 +47,7 @@ Never commit `.env` or any credentials.
 | `src/mcp_postgresql_ops/version_compat.py` | PostgreSQL version detection and version-aware queries |
 | `src/mcp_postgresql_ops/server_instructions.md` | Instructions sent to every MCP client; see [AGENTS.md](AGENTS.md) |
 | `tests/` | Unit and integration tests; Docker test stack in `tests/docker/` |
-| `docs/validation.md` | Records of checks actually run |
+| `docs/` | User and developer guides (English and `*.ko.md` Korean); `docs/validation.md` records checks actually run |
 | `scripts/` | Release, CHANGELOG, and MCPB packaging scripts |
 
 ## Writing tools
@@ -85,15 +87,20 @@ uv run pytest -v
 
 Add or update tests with every fix or feature: unit tests for generated SQL and
 formatting, integration tests in `tests/test_tools_integration.py` for behavior
-against real servers. The "Running Tests" section of the README lists every
-test file and the test stack; keep it current when you add or change tests.
+against real servers. The "Running Tests" section of the
+[development guide](docs/development.md#running-tests) lists every test file and
+the test stack; keep it current when you add or change tests.
 
 ## Documentation
 
-- Update `README.md` when a tool, parameter, setting, or output changes,
-  including the Tool Compatibility Matrix for version-dependent tools.
+- Update the documentation when a tool, parameter, setting, or output
+  changes: `docs/tools.md` (tool compatibility for version-dependent tools),
+  `docs/usage-guide.md` (example requests), and the guide that describes the
+  setting. `README.md` keeps only the overview.
 - When a tool's output format changes, add an "Output change (x.y.z+)" note to
-  that tool in the README and mention it in the commit message.
+  that tool in `docs/usage-guide.md` and mention it in the commit message.
+- Update the Korean counterpart (`*.ko.md`) of every English document you
+  change, in the same pull request.
 - `CHANGELOG.md` is generated from release tags by
   `scripts/generate_changelog.py` when a release is made; do not edit it in a
   pull request.
@@ -105,7 +112,7 @@ test file and the test stack; keep it current when you add or change tests.
 3. Write commit messages as `type(scope): summary`, for example
    `fix(tools): show NULL, not 0, for bgwriter checkpoint columns on PG 17+`.
    Common types: `fix`, `feat`, `test`, `docs`, `chore`.
-4. Fill in the pull request template: what changed, which PostgreSQL versions
-   you tested, and how.
+4. In the pull request description, say what changed, which PostgreSQL
+   versions you tested, and how.
 5. CI runs the unit and integration tests; a pull request is merged when they
    pass and the review is done.
