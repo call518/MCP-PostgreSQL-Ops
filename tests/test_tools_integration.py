@@ -2,6 +2,8 @@
 
 Requires Docker Compose test stack running (tests/docker/docker-compose.test.yml).
 """
+import re
+
 import pytest
 
 import mcp_postgresql_ops.mcp_main as _mcp_main
@@ -50,6 +52,7 @@ get_wait_events = _fn("get_wait_events")
 get_wal_summarizer_status = _fn("get_wal_summarizer_status")
 get_async_io_status = _fn("get_async_io_status")
 get_per_backend_io_stats = _fn("get_per_backend_io_stats")
+get_configuration_advisor = _fn("get_configuration_advisor")
 
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("docker_compose_pg")]
@@ -820,8 +823,10 @@ MAJORS = [major for major, _ in PG_VERSIONS]
 PRIMARY_PORTS = dict(PG_VERSIONS)
 POOLERS = list(POOLER_PORT_BASES)
 TOOL_NAMES = [tool.name for tool in asyncio.run(_mcp_main.mcp.list_tools())]
-# Required arguments; every other parameter keeps its default.
+# Required arguments, and a 1-second window for the configuration advisor;
+# every other parameter keeps its default.
 REQUIRED_ARGS = {
+    "get_configuration_advisor": {"interval_seconds": 1},
     "get_table_schema_info": {"database_name": "testdb"},
     "get_database_schema_info": {"database_name": "testdb"},
     "get_table_relationships": {"database_name": "testdb"},
@@ -979,6 +984,261 @@ class TestStandby:
         result = await _call(get_replication_status)
         assert_tool_result(result, "get_replication_status")
         assert "streaming" in result, result
+
+    async def test_configuration_advisor_on_standby(self, monkeypatch, major):
+        _use_server(monkeypatch, major, "standby")
+        result = await _call(get_configuration_advisor, interval_seconds=1)
+        assert_tool_result(result, "get_configuration_advisor")
+        assert "(standby)" in result and "Result: complete" in result, result
+        assert "standby: WAL is received and replayed" in result, result
+        assert "restartpoints in " in result or major < 17, result
+
+
+# ============================================================
+# Configuration advisor: real deltas, overrides, resets, privileges
+# ============================================================
+
+ADVISOR_DB = "advisor_chk"
+
+
+def _block(result, key):
+    """Lines of one advisor finding, e.g. 'memory.temp_files'."""
+    lines = result.splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith("[") and f"] {key}:" in line:
+            block = [line]
+            for follow in lines[i + 1:]:
+                if not follow.startswith("  "):
+                    break
+                block.append(follow)
+            return "\n".join(block)
+    raise AssertionError(f"{key} not in result:\n{result}")
+
+
+async def _advise(**kwargs):
+    return await asyncio.wait_for(get_configuration_advisor(**kwargs), TOOL_DEADLINE_SEC + 10)
+
+
+class TestConfigurationAdvisor:
+
+    @pytest.mark.parametrize("category", [
+        "all", "connections", "memory", "cache", "wal", "checkpoint",
+        "autovacuum", "planner", "io", "parallelism", "durability",
+    ])
+    async def test_category_runs(self, setup_env, category):
+        major, _ = setup_env
+        result = await _advise(category=category, interval_seconds=1)
+        assert_tool_result(result, "get_configuration_advisor")
+        assert f"Server: PostgreSQL {major}." in result, result
+        assert "Result: complete" in result, result
+
+    async def test_invalid_arguments(self, setup_env):
+        assert (await _advise(category="bogus")).startswith("Error: category must be one of")
+        assert (await _advise(interval_seconds=0)).startswith("Error: interval_seconds must be")
+
+    async def test_temp_files_written_in_window_are_counted(self, setup_env):
+        conn = await _connect()
+        stop = asyncio.Event()
+
+        async def spill():
+            await conn.execute("SET work_mem = '64kB'")
+            while not stop.is_set():
+                await conn.fetchval("SELECT count(*) FROM (SELECT g FROM generate_series(1, 100000) g ORDER BY g DESC) s")
+                await asyncio.sleep(0.2)
+
+        task = asyncio.create_task(spill())
+        try:
+            await asyncio.sleep(0.5)
+            result = await _advise(category="memory", interval_seconds=3)
+        finally:
+            stop.set()
+            await task
+            await conn.close()
+        block = _block(result, "memory.temp_files")
+        assert block.startswith("[REVIEW]"), result
+        files = int(re.search(r"observed: ([\d,]+) temporary file", block).group(1).replace(",", ""))
+        assert files >= 1, block
+        # pg_stat_statements is installed in the test database: the spilling statement is named
+        statements = _block(result, "memory.statements")
+        assert "with temporary blocks written in the" in statements and "#1 " in statements, statements
+        assert "generate_series" in statements, statements
+
+    async def test_statement_reset_during_window(self, setup_env):
+        major, _ = setup_env
+        if major < 14:
+            pytest.skip("a full pg_stat_statements reset is detectable from extension 1.9 (PostgreSQL 14)")
+        admin = await _connect()
+
+        async def reset():
+            await asyncio.sleep(1)
+            await admin.execute("SELECT pg_stat_statements_reset()")
+
+        try:
+            task = asyncio.create_task(reset())
+            result = await _advise(category="memory", interval_seconds=3)
+            await task
+        finally:
+            await admin.close()
+        block = _block(result, "memory.statements")
+        assert block.startswith("[UNKNOWN]") and "pg_stat_statements was reset during the window" in block, result
+        assert "Result: PARTIAL" in result, result
+
+    async def test_statement_texts_with_credentials_are_masked(self, setup_env):
+        from mcp_postgresql_ops.config_advisor import (
+            STATEMENT_MASK_PATTERN, read_statements_extension, statements_text_sql)
+        admin = await _connect()
+        try:
+            await admin.execute("""
+                DO $$ BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcp_test_mask') THEN
+                        CREATE ROLE mcp_test_mask;
+                    END IF;
+                END $$;
+            """)
+            await admin.execute("ALTER ROLE mcp_test_mask PASSWORD 'maskme123'")
+            queryids = [r["queryid"] for r in await admin.fetch(
+                "SELECT queryid FROM pg_stat_statements WHERE query ILIKE '%mcp_test_mask%PASSWORD%'")]
+        finally:
+            await admin.close()
+        assert queryids, "pg_stat_statements did not record the ALTER ROLE statement"
+        ext = await read_statements_extension(None)
+        rows = await _functions.execute_query(statements_text_sql(ext), [queryids, STATEMENT_MASK_PATTERN])
+        assert rows and all(r["query"] == "<masked: may contain credentials>" for r in rows), rows
+
+    async def test_tablespace_cost_override(self, setup_env):
+        admin = await _connect()
+        try:
+            await admin.execute("ALTER TABLESPACE pg_default SET (random_page_cost = 0.5)")
+            result = await _advise(category="planner")
+        finally:
+            await admin.execute("ALTER TABLESPACE pg_default RESET (random_page_cost)")
+            await admin.close()
+        block = _block(result, "planner.tablespace_settings")
+        assert block.startswith("[REVIEW]"), result
+        assert "pg_default (random_page_cost 0.5 < seq_page_cost 1)" in block, block
+
+    async def test_idle_in_transaction_across_window(self, setup_env):
+        conn = await _connect()
+        try:
+            await conn.execute("BEGIN; SELECT 1")
+            await asyncio.sleep(0.2)
+            result = await _advise(category="connections", interval_seconds=1)
+        finally:
+            await conn.close()
+        block = _block(result, "connections.idle_in_transaction")
+        assert block.startswith("[REVIEW]") and "1 session(s) idle in transaction" in block, result
+
+    async def test_statistics_reset_during_window(self, setup_env):
+        major, _ = setup_env
+        admin = await _connect()
+
+        async def reset():
+            await asyncio.sleep(1)
+            await admin.execute("SELECT pg_stat_reset_shared('bgwriter')")
+            if major >= 17:
+                await admin.execute("SELECT pg_stat_reset_shared('checkpointer')")
+
+        try:
+            task = asyncio.create_task(reset())
+            result = await _advise(category="checkpoint", interval_seconds=3)
+            await task
+        finally:
+            await admin.close()
+        assert "statistics were reset during the window" in _block(result, "checkpoint.frequency"), result
+        assert "Result: PARTIAL" in result, result
+
+    async def test_reload_during_window_reports_changed_setting(self, setup_env):
+        admin = await _connect()
+
+        async def change():
+            await asyncio.sleep(1)
+            await admin.execute("ALTER SYSTEM SET bgwriter_delay = '300ms'")
+            await admin.execute("SELECT pg_reload_conf()")
+
+        try:
+            task = asyncio.create_task(change())
+            result = await _advise(category="checkpoint", interval_seconds=3)
+            await task
+        finally:
+            await admin.execute("ALTER SYSTEM RESET bgwriter_delay")
+            await admin.execute("SELECT pg_reload_conf()")
+            await admin.close()
+        assert "The configuration was reloaded during the window" in result, result
+        assert "bgwriter_delay: 200ms -> 300ms" in result, result
+
+    async def test_masked_settings_never_leave_the_server(self, setup_env):
+        from mcp_postgresql_ops.config_advisor import settings_sql
+        rows = await _functions.execute_query(settings_sql(), [["search_path"], ["search_path"]])
+        row = next(r for r in rows if r["name"] == "search_path")
+        assert (row["setting"], row["boot_val"], row["reset_val"]) == ("<set>", None, None)
+
+    @pytest.fixture
+    async def advisor_db(self, setup_env):
+        admin = await _connect()
+        await admin.execute(f"DROP DATABASE IF EXISTS {ADVISOR_DB}")
+        await admin.execute(f"CREATE DATABASE {ADVISOR_DB}")
+        await admin.execute(f"ALTER DATABASE {ADVISOR_DB} SET enable_nestloop = off")
+        await admin.execute(f"ALTER DATABASE {ADVISOR_DB} SET track_io_timing = off")
+        db = await _connect(database=ADVISOR_DB)
+        await db.execute("""
+            CREATE TABLE t (id int, v text) WITH (autovacuum_enabled = false);
+            INSERT INTO t SELECT g, 'x' FROM generate_series(1, 1000) g;
+            ANALYZE t;
+            DELETE FROM t WHERE id <= 600;
+            CREATE TABLE ins (id int) WITH (autovacuum_enabled = false);
+            INSERT INTO ins SELECT generate_series(1, 3000);
+            ANALYZE ins;
+            CREATE TABLE tuned (id int) WITH (autovacuum_vacuum_scale_factor = 0.01);
+        """)
+        await db.close()  # flushes the session's table statistics
+        await asyncio.sleep(1.5)
+        try:
+            yield
+        finally:
+            await admin.execute(f"DROP DATABASE IF EXISTS {ADVISOR_DB}")
+            await admin.close()
+
+    async def test_database_overrides_tables_and_no_extension(self, setup_env, advisor_db):
+        major, _ = setup_env
+        result = await _advise(database_name=ADVISOR_DB, interval_seconds=1)
+        assert_tool_result(result, "get_configuration_advisor")
+        assert "database: advisor_chk" in result, result
+        assert f"database {ADVISOR_DB}, role *: enable_nestloop, track_io_timing" in result, result
+        methods = _block(result, "planner.methods")
+        assert methods.startswith("[REVIEW]") and "enable_nestloop=off [reload; SET; source: database" in methods, result
+        tables = _block(result, "autovacuum.tables")
+        assert tables.startswith("[REVIEW]") and "vacuum due: public.t: 600 vs trigger 250 (reltuples 1,000)" in tables, result
+        if major >= 13:  # 1000 + 0.2 x 3000 (PG 18: x unfrozen share 1, nothing frozen yet)
+            assert "insert vacuum due: public.ins: 3,000 vs trigger 1,600 (reltuples 3,000)" in tables, tables
+            assert "public.t: 1,000 vs trigger 1,200" not in tables, tables
+        else:
+            assert "the insert-based trigger exists from PostgreSQL 13" in tables, tables
+        assert f"pg_stat_statements is not installed in database {ADVISOR_DB}" in result, result
+        assert ".statements:" not in result, result
+        overrides = _block(result, "autovacuum.table_settings")
+        assert overrides.startswith("[REVIEW]") and "public.t (n_dead_tup 600)" in overrides, result
+        assert "with overrides: " in overrides and "public.tuned" in overrides, result
+        assert "read time not measured (track_io_timing=off)" in result, result
+        assert "ms per block" not in result and "ms per read" not in result, result
+
+    async def test_role_without_stats_privileges(self, setup_env, monkeypatch):
+        admin = await _connect()
+        await admin.execute("""
+            DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcp_test_plain') THEN
+                    CREATE ROLE mcp_test_plain LOGIN PASSWORD 'plainpass';
+                END IF;
+            END $$;
+        """)
+        await admin.close()
+        monkeypatch.setitem(_functions.POSTGRES_CONFIG, "user", "mcp_test_plain")
+        monkeypatch.setitem(_functions.POSTGRES_CONFIG, "password", "plainpass")
+        result = await _advise(interval_seconds=1)
+        assert_tool_result(result, "get_configuration_advisor")
+        assert "pg_read_all_stats: no" in result, result
+        assert "have no visible backend_type for this role" in _block(result, "connections.usage"), result
+        # other roles' pg_stat_statements entries carry no queryid for this role
+        assert "belong to other roles and show no queryid to this role" in _block(result, "cache.statements"), result
 
 
 # ============================================================

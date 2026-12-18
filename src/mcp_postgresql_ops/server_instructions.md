@@ -7,7 +7,7 @@ Scope and permissions
 
 Reporting results
 - Report what the tool returned. Quote errors as-is. Never present an error, an empty result, or a version/extension notice as a healthy or successful outcome.
-- Tools that depend on pg_stat_statements or pg_stat_monitor fail when the extension is missing; report that and point to installing it. pg_stat_monitor is optional and unavailable on managed services such as RDS/Aurora.
+- Tools that depend on pg_stat_statements or pg_stat_monitor fail when the extension is missing; report that and point to installing it. get_configuration_advisor runs without it and states its absence in the header. pg_stat_monitor is optional and unavailable on managed services such as RDS/Aurora.
 - Tools for newer versions (for example get_wal_summarizer_status on PG 17+, get_async_io_status on PG 18+) return a notice on older servers. Report the notice; do not substitute other data.
 
 Asking before acting
@@ -15,7 +15,7 @@ Asking before acting
 - get_table_schema_info, get_database_schema_info, and get_table_relationships need a specific database. If the user did not name one, ask, or offer to list databases with get_database_list; do not guess a database name.
 
 Meaning of numbers
-- Most pg_stat_* values are cumulative since the last statistics reset or server start, not per-interval rates. Say so when presenting counts or totals; do not treat them as current load.
+- Most pg_stat_* values are cumulative since the last statistics reset or server start, not per-interval rates. Say so when presenting counts or totals; do not treat them as current load. get_configuration_advisor is the exception: it reports deltas and rates over its measured window and labels any total "since reset"; keep its status and basis labels (documented, observed, heuristic) and do not present a heuristic or a short window as proof.
 - Active sessions, locks, running VACUUM operations, and async I/O are point-in-time snapshots.
 - Bloat figures are estimates from dead-tuple statistics, not measured on-disk free space.
 - Table sizes come in pairs: the measured size and an estimate (*_estimated or "est.") from pg_class.relpages, which lags until the next VACUUM/ANALYZE. A measured size of "locked" was skipped because another session holds or waits for an ACCESS EXCLUSIVE lock on the table or its indexes; totals state how many locked tables they exclude.

@@ -24,9 +24,11 @@ if __name__ == "__main__":
     print()
     print("Direct execution of mcp_main.py is not supported.")
     sys.exit(1)
-from typing import Any, Optional
+from typing import Annotated, Any, Literal, Optional
 from fastmcp import FastMCP
 from fastmcp.server.auth import StaticTokenVerifier
+from pydantic import Field
+from .config_advisor import run_configuration_advisor
 from .functions import (
     execute_query,
     execute_single_query,
@@ -2059,6 +2061,66 @@ async def get_postgresql_config(config_name: Optional[str] = None, filter_text: 
     except Exception as e:
         logger.error(f"Failed to get PostgreSQL config: {e}")
         return f"Error retrieving PostgreSQL configuration: {str(e)}"
+
+
+@mcp.tool()
+async def get_configuration_advisor(
+    category: Literal[
+        "all", "connections", "memory", "cache", "wal", "checkpoint",
+        "autovacuum", "planner", "io", "parallelism", "durability",
+    ] = "all",
+    interval_seconds: Annotated[int, Field(ge=1, le=60)] = 10,
+    database_name: Optional[str] = None,
+) -> str:
+    """
+    [Tool Purpose]: Diagnose PostgreSQL configuration against measured activity and report findings with evidence
+
+    [Exact Functionality]:
+    - Reads the relevant settings and statistics twice, interval_seconds apart, in separate
+      READ ONLY transactions; counters are deltas and rates over the measured window, session
+      counts are point-in-time. The planner category needs no window and does not wait
+    - Each finding has a status (CRITICAL, WARNING, REVIEW, OK, INFO, UNKNOWN), the settings
+      involved with how to apply them (restart/reload/SET) and their source, what was observed,
+      and a basis: documented (PostgreSQL docs), observed (this run) or heuristic (rule of
+      thumb; never CRITICAL/WARNING)
+    - Findings that need attention come first; the header says whether the result is partial
+      (a source failed, statistics were reset, the server restarted) and lists checks the
+      server version cannot provide
+    - Table-level checks (autovacuum dead-tuple, insert (PG 13+) and analyze triggers, statistics
+      freshness, sequential scans) cover database_name only; settings come from that database's
+      connection, so per-database/role and per-tablespace overrides are listed separately
+    - If pg_stat_statements is installed in database_name, memory, cache, wal, io and parallelism
+      also list the statements with the largest temp blocks, reads, WAL, read time and missing
+      parallel workers in the window (planner: JIT time since reset). Columns follow the
+      extension version (WAL 1.8+, JIT 1.10+, parallel 1.12+). Not installed or not preloaded is
+      stated in the header and is not a partial result; it is never installed or reset
+    - Does not compute "optimal" values: host memory, CPU count, storage type and workload are
+      not visible
+
+    [Required Use Cases]:
+    - When user asks whether settings fit the workload, what to tune first, or for a tuning review
+    - When user asks about memory, connection, WAL, checkpoint, autovacuum, planner, I/O,
+      parallelism or durability settings together with their effect
+
+    [Strictly Prohibited Use Cases]:
+    - Changing settings, ALTER SYSTEM, reloads or restarts
+    - Listing raw configuration values only (use get_postgresql_config)
+    - Statistics reset or enabling instrumentation
+
+    Args:
+        category: Area to check: "all" or one of connections, memory, cache, wal, checkpoint,
+            autovacuum, planner, io, parallelism, durability (default: "all")
+        interval_seconds: Seconds between the two samples, 1-60 (default: 10)
+        database_name: Database for table-level checks, the session's settings and the pg_stat_statements lookup (uses default database if omitted)
+
+    Returns:
+        Text report: header (server, window, status counts, partial-result notes), then findings by priority
+    """
+    try:
+        return await run_configuration_advisor(category, interval_seconds, database_name)
+    except Exception as e:
+        logger.error(f"Failed to run configuration advisor: {e}")
+        return f"Error running configuration advisor: {str(e)}"
 
 
 @mcp.tool()

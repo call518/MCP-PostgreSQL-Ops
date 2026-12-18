@@ -3,6 +3,95 @@
 Records of checks actually run against this repository. Each entry states what
 was verified and what was not.
 
+## 2026-12-18: Advisor uses pg_stat_statements, insert trigger, tablespaces (local tests)
+
+- **Base commit**: `5e81c02`, with the uncommitted changes of the entry below
+  and these
+- **Environment**: as below; the stack was recreated with `down -v` and
+  `up -d --wait` of all three compose files before the run
+- **Changes under test**:
+  - `get_configuration_advisor` lists the statements behind the memory, cache,
+    wal, io and parallelism figures from per-statement deltas in the window
+    when `pg_stat_statements` is installed in `database_name` (planner: JIT
+    time since reset). Not installed or not preloaded is stated in the header
+    and is not a partial result.
+  - The insert-based autovacuum trigger (PostgreSQL 13+, PostgreSQL 18 formula
+    with the unfrozen share) and per-tablespace cost and I/O concurrency
+    overrides are evaluated.
+  - Checked on the stack before writing the queries: extension versions 1.7
+    (PostgreSQL 12) to 1.12 (18) and their columns; `pg_stat_statements(false)`
+    works on 1.7–1.12; a role without `pg_read_all_stats` sees other roles'
+    entries with NULL `queryid`; an installed but not preloaded extension
+    raises `pg_stat_statements must be loaded via shared_preload_libraries`
+    (temporary PostgreSQL 16 container without preload); the masking pattern
+    matches `PASSWORD`, `CONNECTION`, `USER MAPPING`, `dblink` and `pwd` in
+    PostgreSQL's regular expressions; `relallfrozen` exists only on 18.
+  - Server instructions: the advisor runs without pg_stat_statements and
+    labels totals "since reset" (3,580 characters).
+
+Commands and results:
+
+```bash
+uv run pytest tests --ignore=tests/test_tools_integration.py -q
+# 432 passed in 3.33s (404 before + 28 new)
+uv run pytest tests/test_tools_integration.py -q -k "ConfigurationAdvisor or configuration_advisor"
+# 187 passed, 2 skipped in 309.23s (skipped: statement reset test on 12 and 13)
+uv run pytest -q
+# 2432 passed, 37 skipped in 562.49s (35 skips as before + the 2 above)
+```
+
+Not verified:
+
+- JIT time and parallel worker shortfall per statement with real data (no
+  statement used JIT or missed workers on the stack; unit tests only).
+- A statement evicted during the window (unit tests only).
+- The CI integration job, managed services, and lint (`ruff` not installed).
+
+## 2026-12-18: New tool `get_configuration_advisor` (local tests)
+
+- **Base commit**: `5e81c02`, with the uncommitted changes below
+- **Environment**: Python 3.12.11 via `uv`, the test stack of the 2026-12-13
+  entry (PostgreSQL 12–18 with PgBouncer, Pgpool-II, ProxySQL and a standby
+  each), started with `docker compose ... up -d --wait` before the run
+- **Changes under test**:
+  - New module `config_advisor.py` and tool `get_configuration_advisor`
+    (`category`, `interval_seconds` 1–60, `database_name`): two samples of
+    settings and statistics in separate READ ONLY transactions, counter deltas
+    per source, rules per category with status and basis.
+  - Checked on the stack before writing the rules: a role without
+    `pg_read_all_stats` sees `backend_type` and `state` as NULL for other
+    roles' sessions; `pg_control_system()` is readable by such a role;
+    `wal_buffers` shows the computed value (512 × 8kB) with `boot_val` -1; on a
+    PostgreSQL 16 standby a restartpoint increments `checkpoints_req`, on 17 it
+    increments `restartpoints_req` and `restartpoints_done`.
+  - Fixed during development: `lock_timeout` showed the tool's own `SET LOCAL`
+    value (now the session start value); the `wal` category alone did not
+    sample on PostgreSQL 12–13; `enable_*` overrides per database were not
+    listed.
+  - Server instructions: cumulative-statistics rule names the advisor as the
+    exception (3,465 characters).
+  - New unit test file `tests/test_configuration_advisor.py` (116 tests) and
+    advisor integration tests (168 runs).
+
+Commands and results:
+
+```bash
+uv run pytest tests --ignore=tests/test_tools_integration.py -q
+# 404 passed in 2.46s (288 before + 116 new)
+uv run pytest -q
+# 2385 passed, 35 skipped in 559.36s (284 new tests; skips as before)
+```
+
+Not verified:
+
+- The CI integration job with these changes.
+- A server restart and a server switch during the window on a real server
+  (unit tests with faked samples only).
+- Servers with a synchronous standby, archiving failures, `fsync=off` or
+  wraparound-age data (unit tests only).
+- Managed services (RDS, Aurora, Cloud SQL, Azure).
+- Lint (`ruff` is not installed in the project environment).
+
 ## 2026-12-14: Queries run in READ ONLY transactions (local tests)
 
 - **Base commit**: `26359f4`, with the uncommitted changes below
