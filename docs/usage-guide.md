@@ -484,3 +484,56 @@ Send these requests in order to run a routine review.
 - "Check specific parameter."
 
 **💡 Pro Tip**: All tools support multi-database operations using the `database_name` parameter. This allows PostgreSQL superusers to analyze and monitor multiple databases from a single MCP server instance.
+
+## 📸 Screenshot Examples
+
+These screenshots were taken with earlier versions of this server; current
+output columns and wording may differ.
+
+**OpenWebUI (gpt-4.1, through MCPO):** "Show tables needing immediate
+autovacuum attention." The model calls `get_autovacuum_status` and ranks the
+tables by how close they are to the autovacuum threshold.
+
+![Autovacuum attention in OpenWebUI](../img/screenshot-005.png)
+
+**Claude Desktop (Claude Sonnet 4, 2025-08-23):** "Show all active connections
+in a clear and readable html table format." The model calls
+`get_active_connections` and renders the result as an HTML artifact.
+
+![Active connections as an HTML table in Claude Desktop](../img/screenshot-claude-desktop-airflow-connections-html.png)
+
+**OpenWebUI (gpt-4.1, through MCPO):** "Find all memory-related configuration
+settings." The model calls `get_postgresql_config` and lists the memory
+settings with unit, context and source.
+
+![Memory settings in OpenWebUI](../img/screenshot-001.png)
+
+**Claude Desktop (Claude Sonnet 4):** "Show PostgreSQL configuration parameter
+for shared_buffers." The model calls `get_postgresql_config` for one setting
+and explains its value.
+
+![shared_buffers in Claude Desktop](../img/screenshot-claude-desktop-question-001.png)
+
+**OpenWebUI (gpt-4.1, through MCPO):** "Show top 10 slowest queries." The model
+calls `get_pg_stat_statements_top_queries`. This screenshot (2025-08-22) is
+from before 3.5.4, which showed execution times 1000 times too large, so its
+`8.26m` and `11.30s` are not real durations; see the output change notes of
+the tool above.
+
+![Slowest queries in OpenWebUI, before 3.5.4](../img/screenshot-004.png)
+
+**OpenWebUI (gpt-4.1, through MCPO):** "Compare table sizes across databases."
+The model called `get_database_list` and compared database sizes, not table
+sizes. To compare tables, name the tool or ask per database, for example "Use
+get_table_size_info for the ecommerce and inventory databases."
+
+![Database sizes in OpenWebUI](../img/screenshot-002.png)
+
+**Claude Desktop (Claude Sonnet 4):** "Show all relationships for customers
+table in ecommerce database as a Mermaid diagram." Claude Desktop can render
+tool results as a Mermaid diagram. In this screenshot, however, the model
+called no tool and drew a typical e-commerce schema, as its first answer line
+says; the diagram does not come from the database. Ask it to use
+`get_table_relationships` so the diagram reflects the real foreign keys.
+
+![Mermaid diagram in Claude Desktop, drawn without a tool call](../img/screenshot-claude-desktop-mermaid-diagram.png)

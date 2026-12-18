@@ -484,3 +484,56 @@
 - "특정 파라미터를 확인해 줘."
 
 **💡 팁**: 모든 도구는 `database_name` 파라미터로 다중 데이터베이스 작업을 지원합니다. 이를 통해 PostgreSQL superuser는 MCP 서버 인스턴스 하나에서 여러 데이터베이스를 분석하고 모니터링할 수 있습니다.
+
+## 📸 스크린샷 예시
+
+이 스크린샷은 이 서버의 이전 버전으로 찍었으므로, 현재 출력 컬럼과 문구는 다를 수
+있습니다.
+
+**OpenWebUI (gpt-4.1, MCPO 경유):** "Show tables needing immediate autovacuum
+attention." 모델이 `get_autovacuum_status`를 호출하고, autovacuum 임계값에
+얼마나 가까운지에 따라 테이블 순위를 매깁니다.
+
+![OpenWebUI의 autovacuum 점검](../img/screenshot-005.png)
+
+**Claude Desktop (Claude Sonnet 4, 2025-08-23):** "Show all active connections
+in a clear and readable html table format." 모델이 `get_active_connections`를
+호출하고 결과를 HTML artifact로 보여 줍니다.
+
+![Claude Desktop에서 HTML 표로 본 활성 연결](../img/screenshot-claude-desktop-airflow-connections-html.png)
+
+**OpenWebUI (gpt-4.1, MCPO 경유):** "Find all memory-related configuration
+settings." 모델이 `get_postgresql_config`를 호출하고 메모리 설정을 단위, context,
+source와 함께 나열합니다.
+
+![OpenWebUI의 메모리 설정](../img/screenshot-001.png)
+
+**Claude Desktop (Claude Sonnet 4):** "Show PostgreSQL configuration parameter
+for shared_buffers." 모델이 설정 하나에 대해 `get_postgresql_config`를 호출하고
+값을 설명합니다.
+
+![Claude Desktop의 shared_buffers](../img/screenshot-claude-desktop-question-001.png)
+
+**OpenWebUI (gpt-4.1, MCPO 경유):** "Show top 10 slowest queries." 모델이
+`get_pg_stat_statements_top_queries`를 호출합니다. 이 스크린샷(2025-08-22)은
+실행 시간을 1000배 크게 보여 주던 3.5.4 이전에 찍은 것이므로, `8.26m`과 `11.30s`는
+실제 소요 시간이 아닙니다. 위의 이 도구 출력 변경 내용을 참고하세요.
+
+![OpenWebUI의 느린 쿼리, 3.5.4 이전](../img/screenshot-004.png)
+
+**OpenWebUI (gpt-4.1, MCPO 경유):** "Compare table sizes across databases."
+모델이 `get_database_list`를 호출해 테이블 크기가 아니라 데이터베이스 크기를
+비교했습니다. 테이블을 비교하려면 도구 이름을 지정하거나 데이터베이스별로
+요청하세요. 예: "Use get_table_size_info for the ecommerce and inventory
+databases."
+
+![OpenWebUI의 데이터베이스 크기](../img/screenshot-002.png)
+
+**Claude Desktop (Claude Sonnet 4):** "Show all relationships for customers
+table in ecommerce database as a Mermaid diagram." Claude Desktop은 도구 결과를
+Mermaid 다이어그램으로 보여 줄 수 있습니다. 다만 이 스크린샷에서는 첫 답변 문장에
+나오듯 모델이 도구를 호출하지 않고 일반적인 이커머스 스키마를 그렸으므로,
+다이어그램은 데이터베이스에서 온 것이 아닙니다. 실제 외래 키를 반영하려면
+`get_table_relationships`를 사용하라고 요청하세요.
+
+![도구 호출 없이 그린 Claude Desktop의 Mermaid 다이어그램](../img/screenshot-claude-desktop-mermaid-diagram.png)

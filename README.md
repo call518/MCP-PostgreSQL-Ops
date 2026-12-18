@@ -67,6 +67,7 @@ production.
 ![Slow-query analysis](img/screenshot-000.png)
 
 More examples are available in the
+[screenshot examples](docs/usage-guide.md#-screenshot-examples) and the
 [screenshots and usage wiki](https://github.com/call518/MCP-PostgreSQL-Ops/wiki).
 
 ## Quick Start
@@ -195,16 +196,12 @@ and OpenWebUI troubleshooting.
 
 ## How it works
 
-```text
-Claude Desktop ── stdio ───────────────┐
-                                       │
-OpenWebUI 0.13 ─ Streamable HTTP ──────┼─> MCP-PostgreSQL-Ops
-                                       │      │
-OpenAPI client ─ optional MCPO proxy ──┘      └─> read-only SQL ─> PostgreSQL
-```
+![Flow diagram of Quickstart / Tutorial](img/MCP-Workflow-of-Quickstart-Tutorial.png)
 
-The MCP server is the required component. OpenWebUI can call it directly;
-MCPO is only an optional protocol adapter. The
+The MCP server is the required component; here the target service is
+PostgreSQL 12–18, queried with read-only SQL. This server supports the `stdio`
+and Streamable HTTP (`streamable-http`) transports. OpenWebUI can call it
+directly; MCPO is only an optional protocol adapter. The
 [DeepWiki architecture](https://deepwiki.com/call518/MCP-PostgreSQL-Ops)
 provides a code-level walkthrough.
 

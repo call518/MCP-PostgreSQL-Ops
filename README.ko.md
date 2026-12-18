@@ -65,7 +65,7 @@ ecommerce 스키마의 테이블 관계를 그려 줘
 
 ![Slow-query analysis](img/screenshot-000.png)
 
-더 많은 예시는
+더 많은 예시는 [스크린샷 예시](docs/usage-guide.ko.md#-스크린샷-예시)와
 [스크린샷과 사용 위키](https://github.com/call518/MCP-PostgreSQL-Ops/wiki)에
 있습니다.
 
@@ -193,15 +193,11 @@ PostgreSQL 서버에 스택 연결하기, OpenAPI 엔드포인트, OpenWebUI 문
 
 ## 동작 방식
 
-```text
-Claude Desktop ── stdio ───────────────┐
-                                       │
-OpenWebUI 0.13 ─ Streamable HTTP ──────┼─> MCP-PostgreSQL-Ops
-                                       │      │
-OpenAPI client ─ optional MCPO proxy ──┘      └─> read-only SQL ─> PostgreSQL
-```
+![빠른 시작/튜토리얼 흐름도](img/MCP-Workflow-of-Quickstart-Tutorial.png)
 
-필수 구성 요소는 MCP 서버입니다. OpenWebUI는 MCP 서버를 직접 호출할 수 있고,
+필수 구성 요소는 MCP 서버이며, 여기서 대상 서비스는 읽기 전용 SQL로 조회하는
+PostgreSQL 12–18입니다. 이 서버가 지원하는 transport는 `stdio`와 Streamable
+HTTP(`streamable-http`)입니다. OpenWebUI는 MCP 서버를 직접 호출할 수 있고,
 MCPO는 선택적인 프로토콜 어댑터일 뿐입니다.
 [DeepWiki 아키텍처](https://deepwiki.com/call518/MCP-PostgreSQL-Ops)에서 코드
 수준의 설명을 볼 수 있습니다.
