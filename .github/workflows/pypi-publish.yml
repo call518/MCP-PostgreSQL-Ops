@@ -36,11 +36,20 @@ jobs:
       - name: Build Claude Desktop bundle
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: scripts/build-mcpb.sh "$RELEASE_TAG" mcpb-dist
+        run: scripts/build-mcpb.sh "${RELEASE_TAG#v}" mcpb-dist
       - uses: actions/upload-artifact@v7
         with:
           name: mcpb
           path: mcpb-dist/
+          if-no-files-found: error
+      - name: Generate CHANGELOG.md
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python scripts/generate_changelog.py "$RELEASE_TAG"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: changelog
+          path: CHANGELOG.md
           if-no-files-found: error
 
   publish-to-testpypi:
@@ -109,5 +118,9 @@ jobs:
         with:
           name: mcpb
           path: mcpb-dist/
+      - uses: actions/download-artifact@v8
+        with:
+          name: changelog
+          path: changelog/
       - name: Publish release with commit messages
-        run: python -m scripts.publish_release "$RELEASE_TAG" mcpb-dist/*.mcpb
+        run: python -m scripts.publish_release "$RELEASE_TAG" mcpb-dist/*.mcpb changelog/CHANGELOG.md

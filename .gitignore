@@ -25,3 +25,6 @@ mcp-config.json.*.local
 
 # Windows download metadata
 *:Zone.Identifier
+
+# Generated per release and attached to its GitHub Release (scripts/generate_changelog.py)
+/CHANGELOG.md

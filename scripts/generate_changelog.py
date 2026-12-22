@@ -1,14 +1,15 @@
 """Generate CHANGELOG.md from release tags and their non-merge commits.
 
-Run from anywhere with Python 3.9+: python scripts/generate_changelog.py [VERSION]
-It reads only the local Git repository and writes CHANGELOG.md at its root.
-With VERSION (the tag you are about to create, e.g. 3.6.0), it adds a section
-for that version holding the commits after the latest tag. Commit the file,
-then tag that commit with the same VERSION.
+Run from anywhere with Python 3.9+: python scripts/generate_changelog.py TAG
+TAG is an existing release tag, e.g. 5.2.0. The script reads only the local Git
+repository and writes CHANGELOG.md at its root: one section per release tag up
+to and including TAG, newest first. Keep CHANGELOG.md out of Git: the release
+workflow runs this for the pushed tag and attaches the file to its GitHub Release.
+Without TAG it prints this help and writes nothing.
+Release tags are those scripts/check_release.py accepts (0.5.7, v0.5.7,
+0.5.7rc1); other tags are skipped and named on stderr. Copy both scripts
+together; nothing in them is specific to one project.
 """
-
-# Postponed annotations let "str | None" run on system Python 3.9.
-from __future__ import annotations
 
 import argparse
 import re
@@ -16,7 +17,6 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from time import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -24,7 +24,14 @@ sys.path.insert(0, str(ROOT))
 from scripts.check_release import release_version
 
 MARKDOWN_SPECIAL = re.compile(r"([\\`*_\[\]<>])")
-GITHUB_REMOTE = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$")
+# The whole URL must be a GitHub remote: https://, ssh:// or scp-like user@host:.
+GITHUB_REMOTE = re.compile(
+    r"(?:(?:https?://|ssh://)(?:[^/@]+@)?github\.com/|(?:[^/@]+@)?github\.com:)"
+    r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?"
+)
+VERSION_PARTS = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+))?")
+# A final release sorts after its a, b and rc pre-releases.
+PRERELEASE_RANK = {"a": 0, "b": 1, "rc": 2, None: 3}
 
 
 def git(*args: str) -> str:
@@ -36,10 +43,10 @@ def git(*args: str) -> str:
 
 def github_repository() -> str:
     """Return OWNER/REPO from the origin remote URL, for commit and compare links."""
-    url = git("remote", "get-url", "origin")
-    match = GITHUB_REMOTE.search(url)
+    match = GITHUB_REMOTE.fullmatch(git("remote", "get-url", "origin"))
     if not match:
-        raise ValueError(f"The origin remote is not a GitHub repository: {url}")
+        # The URL is not echoed: it may hold credentials (https://user:token@...).
+        raise ValueError("The origin remote is not a GitHub repository.")
     return match.group(1)
 
 
@@ -49,20 +56,40 @@ def utc_date(timestamp: float) -> str:
     return f"{datetime.fromtimestamp(timestamp, timezone.utc):%Y-%m-%d}"  # noqa: UP017
 
 
-def version_key(version: str) -> tuple[int, ...]:
-    """Order major.minor.patch versions numerically."""
-    return tuple(map(int, version.split(".")))
+def version_key(tag: str) -> tuple[int, ...]:
+    """Order release tags numerically, pre-releases before their final release."""
+    match = VERSION_PARTS.fullmatch(release_version(tag))
+    if not match:
+        raise ValueError(f"Not a release version: {tag}")
+    major, minor, patch, label, number = match.groups()
+    return (
+        int(major),
+        int(minor),
+        int(patch),
+        PRERELEASE_RANK[label],
+        int(number or 0),
+    )
 
 
 def release_tags() -> list[tuple[str, str]]:
-    """Return (tag, UTC tag date) pairs for every release tag, oldest first."""
+    """Return (tag, UTC tag date) pairs for every release tag, oldest first.
+
+    Tags the release workflow would reject are skipped and named on stderr.
+    """
+    # lstrip=2, unlike short, never yields "tags/X" when a branch is also named X.
     raw = git(
-        "for-each-ref", "--format=%(refname:short)%00%(creatordate:unix)", "refs/tags"
+        "for-each-ref",
+        "--format=%(refname:lstrip=2)%00%(creatordate:unix)",
+        "refs/tags",
     )
     tags = []
     for line in raw.splitlines():
         tag, created = line.split("\0")
-        release_version(tag)
+        try:
+            release_version(tag)
+        except ValueError:
+            print(f"Skipped non-release tag: {tag}", file=sys.stderr)
+            continue
         tags.append((tag, utc_date(int(created))))
     return sorted(tags, key=lambda item: version_key(item[0]))
 
@@ -70,8 +97,8 @@ def release_tags() -> list[tuple[str, str]]:
 def commit_lines(repository: str, revision: str) -> list[str]:
     """List the non-merge commit subjects of a revision range, newest first.
 
-    Commits that change only CHANGELOG.md are left out, so the commit that
-    updates it before tagging does not appear when the file is regenerated.
+    Commits that change only CHANGELOG.md are left out: releases made while
+    the file was committed end with such a commit.
     --full-history keeps commits that history simplification would drop.
     """
     raw = git(
@@ -96,47 +123,39 @@ def commit_lines(repository: str, revision: str) -> list[str]:
     return lines
 
 
-def changelog(repository: str, upcoming: str | None = None) -> str:
-    """Render every release tag with its commits, newest first.
+def changelog(repository: str, tag: str) -> str:
+    """Render release tags up to and including tag with their commits, newest first.
 
-    Untagged commits are left out unless upcoming names the next tag: then
-    they form a section for that version, dated today.
+    Commits after tag, including later tags, are left out.
     """
     url = f"https://github.com/{repository}"
     tags = release_tags()
+    names = [name for name, _ in tags]
+    if tag not in names:
+        raise ValueError(f"{tag} is not an existing release tag.")
+    tags = tags[: names.index(tag) + 1]
     sections = []
-    if upcoming:
-        release_version(upcoming)
-        if not tags:
-            raise ValueError("A new version needs at least one existing release tag.")
-        latest = tags[-1][0]
-        if version_key(upcoming) <= version_key(latest):
-            raise ValueError(
-                f"Version {upcoming} must be higher than the latest tag {latest}."
-            )
-        lines = commit_lines(repository, f"{latest}..HEAD")
-        if not lines:
-            raise ValueError(f"No commits to release since {latest}.")
-        link = f"{url}/compare/{latest}...{upcoming}"
-        sections.append((f"## [{upcoming}]({link})", utc_date(time()), lines))
     for index in reversed(range(len(tags))):
-        tag, date = tags[index]
+        name, date = tags[index]
         previous = tags[index - 1][0] if index else None
         link = (
-            f"{url}/compare/{previous}...{tag}" if previous else f"{url}/commits/{tag}"
+            f"{url}/compare/{previous}...{name}"
+            if previous
+            else f"{url}/commits/{name}"
         )
-        revision = f"{previous}..{tag}" if previous else tag
+        # Full ref names keep a branch with a tag's name from being used instead.
+        current = f"refs/tags/{name}"
+        revision = f"refs/tags/{previous}..{current}" if previous else current
         sections.append(
-            (f"## [{tag}]({link})", date, commit_lines(repository, revision))
+            (f"## [{name}]({link})", date, commit_lines(repository, revision))
         )
     notes = [
         "# Changelog",
         "",
-        "Generated from Git history by `python scripts/generate_changelog.py`.",
+        "Generated from Git history by `python scripts/generate_changelog.py TAG`.",
         "Each release lists its non-merge commits, newest first, except commits",
         "that change only CHANGELOG.md; dates are tag dates in UTC.",
         "",
-        *([] if sections else ["No release tags yet.", ""]),
     ]
     for heading, date, lines in sections:
         notes.extend([f"{heading} - {date}", "", *lines, ""])
@@ -144,28 +163,25 @@ def changelog(repository: str, upcoming: str | None = None) -> str:
 
 
 def main() -> None:
-    """Write CHANGELOG.md at the repository root."""
+    """Write CHANGELOG.md at the repository root; without TAG, only show help."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument(
-        "version",
-        nargs="?",
-        help="tag about to be created; adds its section with the untagged commits",
+        "tag", nargs="?", help="existing release tag the changelog ends with"
     )
     args = parser.parse_args()
+    if not args.tag:
+        parser.print_help()
+        return
     output = ROOT / "CHANGELOG.md"
     try:
-        output.write_text(
-            changelog(github_repository(), args.version), encoding="utf-8"
-        )
+        output.write_text(changelog(github_repository(), args.tag), encoding="utf-8")
     except subprocess.CalledProcessError as error:
         sys.exit(f"Git command failed: {error.stderr or error}")
     except (ValueError, OSError) as error:
         sys.exit(f"Changelog generation failed: {error}")
     print(f"Wrote {output}")
-    if args.version:
-        print(f"Commit CHANGELOG.md, then tag that commit {args.version}.")
 
 
 if __name__ == "__main__":

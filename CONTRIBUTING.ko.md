@@ -96,8 +96,9 @@ uv run pytest -v
 - 도구의 출력 형식이 바뀌면 `docs/usage-guide.md`의 해당 도구에
   "Output change (x.y.z+)" 항목을 추가하고 커밋 메시지에도 적으세요.
 - 바꾼 영어 문서의 한국어판(`*.ko.md`)도 같은 풀 리퀘스트에서 갱신하세요.
-- `CHANGELOG.md`는 릴리스할 때 `scripts/generate_changelog.py`가 릴리스 태그로부터
-  생성합니다. 풀 리퀘스트에서 직접 수정하지 마세요.
+- `CHANGELOG.md`는 Git에 두지 않습니다. 릴리스 workflow가
+  `scripts/generate_changelog.py`로 릴리스 태그로부터 생성해 각 GitHub Release에
+  첨부합니다.
 
 ## 풀 리퀘스트
 

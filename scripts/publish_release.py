@@ -74,7 +74,7 @@ def publish_release(
     repository: str, tag: str, assets: tuple[str, ...] = ()
 ) -> None:
     """Create a release once and attach assets after package publication."""
-    release_version(tag)
+    version = release_version(tag)
     missing = [asset for asset in assets if not Path(asset).is_file()]
     if missing:
         raise ValueError(f"Release assets not found: {', '.join(missing)}")
@@ -125,6 +125,8 @@ def publish_release(
             "--notes-file",
             str(path),
         ]
+        if re.search(r"(?:a|b|rc)\d+$", version):
+            args.extend(["--prerelease", "--latest=false"])
         command(*args, *assets)
     print(f"Published GitHub Release {tag} (previous release: {previous or 'none'}).")
 

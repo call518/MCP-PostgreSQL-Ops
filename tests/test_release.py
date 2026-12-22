@@ -14,20 +14,29 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.check_release import check_release, release_version
+from scripts.check_release import check_release, project_name, release_version
 from scripts.publish_release import publish_release, release_notes
 
+PROJECT = "mcp-postgresql-ops"
 
-@pytest.mark.parametrize("tag", ["0.0.0", "1.2.3", "10.20.30"])
-def test_release_version(tag):
-    assert release_version(tag) == tag
+
+@pytest.mark.parametrize(
+    ("tag", "version"),
+    [
+        ("0.0.0", "0.0.0"), ("1.2.3", "1.2.3"), ("10.20.30", "10.20.30"),
+        ("v1.2.3", "1.2.3"), ("1.2.3a1", "1.2.3a1"), ("1.2.3b1", "1.2.3b1"),
+        ("1.2.3rc1", "1.2.3rc1"), ("v1.2.3rc1", "1.2.3rc1"),
+    ],
+)
+def test_release_version(tag, version):
+    assert release_version(tag) == version
 
 
 @pytest.mark.parametrize(
     "tag",
     [
-        "latest", "1.2", "1.2.3.4", "v1.2.3", "01.2.3", "1.02.3", "1.2.03",
-        "1.2.3a1", "1.2.3b1", "1.2.3rc1", "1.2.3+local", "1..3", "１.2.3",
+        "latest", "1.2", "1.2.3.4", "01.2.3", "1.02.3", "1.2.03", "V1.2.3",
+        "vv1.2.3", "1.2.3-rc1", "1.2.3rc", "1.2.3+local", "1..3", "１.2.3",
     ],
 )
 def test_invalid_release_version(tag):
@@ -45,10 +54,14 @@ def test_distribution_versions(tmp_path, version):
         info.size = len(metadata)
         archive.addfile(info, io.BytesIO(metadata))
     if version == "1.2.3":
-        check_release("1.2.3", tmp_path)
+        check_release("1.2.3", tmp_path, PROJECT)
     else:
-        with pytest.raises(ValueError, match="expected"):
-            check_release("1.2.3", tmp_path)
+        with pytest.raises(ValueError, match="expected mcp-postgresql-ops 1.2.3"):
+            check_release("1.2.3", tmp_path, PROJECT)
+
+
+def test_project_name_comes_from_pyproject():
+    assert project_name() == PROJECT
 
 
 def test_notes_use_previous_release_and_preserve_messages():
@@ -108,6 +121,16 @@ def test_first_release_creation():
     assert "--latest=false" not in args
 
 
+@pytest.mark.parametrize("tag", ["1.2.3a1", "1.2.3b1", "1.2.3rc1", "v1.2.3rc1"])
+def test_prerelease_is_not_marked_latest(tag):
+    with patch("scripts.publish_release.command") as command:
+        command.side_effect = ["sha", "sha", "sha", "[[]]", "sha", "", ""]
+        publish_release("owner/repo", tag)
+    args = command.call_args.args
+    assert args[3] == tag
+    assert "--prerelease" in args and "--latest=false" in args
+
+
 def test_release_creation_attaches_assets(tmp_path):
     bundle = tmp_path / "mcp-postgresql-ops-1.2.3.mcpb"
     bundle.write_bytes(b"bundle")
@@ -134,7 +157,7 @@ def test_remote_tag_mismatch_stops_publication():
     assert command.call_count == 2
 
 
-@pytest.mark.parametrize("tag", ["v1.2.3", "1.2.3rc1"])
+@pytest.mark.parametrize("tag", ["latest", "1.2.3+local"])
 def test_invalid_tag_stops_publication(tag):
     with patch("scripts.publish_release.command") as command:
         with pytest.raises(ValueError):
@@ -172,10 +195,24 @@ def test_mcpb_manifest_matches_server_configuration():
 def test_release_workflow_builds_and_attaches_mcpb():
     root = Path(__file__).resolve().parents[1]
     workflow = (root / ".github/workflows/pypi-publish.yml").read_text()
-    assert 'scripts/build-mcpb.sh "$RELEASE_TAG" mcpb-dist' in workflow
+    assert 'scripts/build-mcpb.sh "${RELEASE_TAG#v}" mcpb-dist' in workflow
     assert "python -m pytest -q tests/test_release.py" in workflow
     assert "name: mcpb" in workflow
     assert (
         'python -m scripts.publish_release "$RELEASE_TAG" mcpb-dist/*.mcpb'
-        in workflow
+        " changelog/CHANGELOG.md\n" in workflow
     )
+
+
+def test_release_workflow_generates_changelog_before_publishing():
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github/workflows/pypi-publish.yml").read_text()
+    build, rest = workflow.split("\n  publish-to-testpypi:\n")
+    release = rest.split("\n  release:\n")[1]
+    assert 'python scripts/generate_changelog.py "$RELEASE_TAG"' in build
+    assert (
+        "name: changelog\n          path: CHANGELOG.md\n"
+        "          if-no-files-found: error" in build
+    )
+    assert "fetch-depth: 0" in build
+    assert "name: changelog\n          path: changelog/" in release

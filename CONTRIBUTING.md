@@ -101,9 +101,9 @@ the test stack; keep it current when you add or change tests.
   that tool in `docs/usage-guide.md` and mention it in the commit message.
 - Update the Korean counterpart (`*.ko.md`) of every English document you
   change, in the same pull request.
-- `CHANGELOG.md` is generated from release tags by
-  `scripts/generate_changelog.py` when a release is made; do not edit it in a
-  pull request.
+- `CHANGELOG.md` is not kept in Git. The release workflow generates it from
+  release tags with `scripts/generate_changelog.py` and attaches it to each
+  GitHub Release.
 
 ## Pull requests
 
