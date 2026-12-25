@@ -63,6 +63,8 @@ OpenWebUI and OpenAI model errors are covered in the
    session holds or waits for an ACCESS EXCLUSIVE lock on (`locked`). A query that
    still waits for a lock returns an error after about 4 seconds instead of hanging;
    use `get_lock_monitoring` to find the blocking session.
+5. Long queries: set [`POSTGRES_STATEMENT_TIMEOUT`](configuration.md#environment-variables) to
+   cancel any query that runs longer than the given time.
 
 ## Version Compatibility Issues
 

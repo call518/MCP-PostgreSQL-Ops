@@ -1,6 +1,7 @@
 import asyncpg
 import logging
 import os
+import re
 from typing import Any, Dict, List, Optional, Union
 import json
 from datetime import datetime
@@ -16,6 +17,36 @@ POSTGRES_CONFIG = {
     "password": os.getenv("POSTGRES_PASSWORD", ""),
     "database": os.getenv("POSTGRES_DB", "postgres"),
 }
+
+# Name of this server's sessions in pg_stat_activity and in log lines with %a.
+APPLICATION_NAME = os.getenv("POSTGRES_APPLICATION_NAME", "").strip() or "mcp-postgresql-ops"
+
+
+_TIME_UNIT_MS = {"ms": 1, "s": 1000, "min": 60_000, "h": 3_600_000, "d": 86_400_000}
+_MAX_TIMEOUT_MS = 2_147_483_647  # upper limit of statement_timeout in PostgreSQL
+
+
+def parse_statement_timeout(value: Optional[str]) -> Optional[str]:
+    """Validate POSTGRES_STATEMENT_TIMEOUT; None when it is unset or empty.
+
+    The value becomes part of a SET LOCAL statement, which takes no bind
+    parameters, so only a whole number with an optional PostgreSQL time unit
+    is accepted.
+    """
+    value = (value or "").strip()
+    if not value:
+        return None
+    match = re.fullmatch(r"([0-9]{1,10}) ?(ms|s|min|h|d)?", value)
+    if not match or int(match[1]) * _TIME_UNIT_MS[match[2] or "ms"] > _MAX_TIMEOUT_MS:
+        raise ValueError(
+            f"Invalid POSTGRES_STATEMENT_TIMEOUT {value!r}: use milliseconds or a number "
+            f"with a unit (ms, s, min, h, d), for example 30s, up to {_MAX_TIMEOUT_MS} ms"
+        )
+    return value
+
+
+# Longest run time of one query; None keeps the server's own statement_timeout.
+STATEMENT_TIMEOUT = parse_statement_timeout(os.getenv("POSTGRES_STATEMENT_TIMEOUT"))
 
 # Longest wait for a lock before a query fails, and how often a query that hit
 # it is run. Size columns skip tables another session locks (see
@@ -155,7 +186,9 @@ async def get_db_connection(database: str = None) -> asyncpg.Connection:
         if database:
             config["database"] = database
             
-        conn = await asyncpg.connect(**config)
+        # application_name is the only startup parameter sent: PgBouncer tracks it
+        # and rejects those it does not know (see execute_query).
+        conn = await asyncpg.connect(**config, server_settings={"application_name": APPLICATION_NAME})
         logger.debug(f"Connected to PostgreSQL at {config['host']}:{config['port']}/{config['database']}")
         return conn
     except Exception as e:
@@ -181,7 +214,8 @@ async def execute_query(query: str, params: Optional[List] = None, database: str
     The query runs in a READ ONLY transaction, so the server rejects any write,
     with ``lock_timeout`` set to LOCK_TIMEOUT, so it never waits indefinitely for
     a lock another session holds. A lock timeout is retried once; a second one
-    raises LockWaitTimeoutError.
+    raises LockWaitTimeoutError. When STATEMENT_TIMEOUT is set, the server also
+    cancels a query that runs longer; that error is not retried.
 
     Args:
         query: SQL query to execute
@@ -191,13 +225,16 @@ async def execute_query(query: str, params: Optional[List] = None, database: str
     conn = None
     try:
         conn = await get_db_connection(database)
+        begin = f"BEGIN READ ONLY; SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"
+        if STATEMENT_TIMEOUT is not None:
+            begin += f"; SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'"
         for attempt in range(1, LOCK_TIMEOUT_ATTEMPTS + 1):
             # SET LOCAL instead of a startup parameter or a session SET: poolers such
             # as PgBouncer reject unknown startup parameters, and in transaction
             # pooling mode a session setting would leak to other clients. For the
             # same reason READ ONLY is set per transaction, not with
             # default_transaction_read_only.
-            await conn.execute(f"BEGIN READ ONLY; SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
+            await conn.execute(begin)
             try:
                 rows = await conn.fetch(query, *(params or []))
             except asyncpg.exceptions.LockNotAvailableError as e:

@@ -63,6 +63,8 @@ OpenWebUI와 OpenAI 모델 오류는
    EXCLUSIVE 락을 잡고 있거나 기다리는 테이블을 건너뜁니다(`locked`). 그래도 락을
    기다리는 쿼리는 멈춰 있지 않고 약 4초 뒤 오류를 반환합니다. 막고 있는 세션은
    `get_lock_monitoring`으로 찾으세요.
+5. 오래 걸리는 쿼리: [`POSTGRES_STATEMENT_TIMEOUT`](configuration.ko.md#환경-변수)을 설정하면
+   지정한 시간보다 오래 실행되는 쿼리를 취소합니다.
 
 ## 버전 호환성 문제
 

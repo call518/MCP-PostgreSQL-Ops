@@ -41,6 +41,8 @@ elicitation, roots), 독립 스트림의 알림(`list_changed` 등), 스트림 �
 | `POSTGRES_USER` | PostgreSQL 연결 사용자 이름(읽기 권한 필요) | `postgres` | `postgres` |
 | `POSTGRES_PASSWORD` | PostgreSQL 사용자 비밀번호(특수 문자 지원) | `changeme` | `changeme` |
 | `POSTGRES_DB` | 연결의 기본 데이터베이스 이름 | `testdb` | `ecommerce` |
+| `POSTGRES_APPLICATION_NAME` | `pg_stat_activity`와 로그의 `%a`에 표시되는 서버 세션 이름. ProxySQL은 이를 `proxysql`로 바꿈 | `mcp-postgresql-ops` | - |
+| `POSTGRES_STATEMENT_TIMEOUT` | 쿼리 하나의 최대 실행 시간. 밀리초 또는 단위(`ms`, `s`, `min`, `h`, `d`)를 붙인 값(예: `30s`). 아래 설명 참고 | - (PostgreSQL 서버의 설정이 적용됨) | - |
 | `POSTGRES_MAX_CONNECTIONS` | PostgreSQL `max_connections` 설정값 | `200` | `200` |
 | `DOCKER_BIND_ADDRESS` | Docker가 포트를 게시할 호스트 주소 | `127.0.0.1` | `127.0.0.1` |
 | `DOCKER_EXTERNAL_PORT_OPENWEBUI` | Open WebUI 컨테이너의 호스트 포트 매핑 | `8080` | `3003` |
@@ -51,6 +53,14 @@ elicitation, roots), 독립 스트림의 알림(`list_changed` 등), 스트림 �
 **참고**: `POSTGRES_DB`는 특정 데이터베이스를 지정하지 않았을 때 작업 대상이 되는
 기본 데이터베이스입니다. Docker 환경에서 기본값이 아닌 이름으로 설정하면,
 PostgreSQL을 처음 시작할 때 이 데이터베이스가 자동으로 만들어집니다.
+
+**쿼리 실행 시간 제한**: `POSTGRES_STATEMENT_TIMEOUT`을 설정하면 각 쿼리는 자체 트랜잭션에서
+`SET LOCAL statement_timeout`을 걸고 실행됩니다. 그래서 커넥션 풀러를 거쳐도 동작하며 다른
+클라이언트에는 영향을 주지 않습니다. 더 오래 실행되는 쿼리는 PostgreSQL이 취소하고, 도구는
+`canceling statement due to statement timeout` 오류를 반환합니다. `0`은 PostgreSQL 서버에
+설정된 값이 있어도 제한을 끕니다. 값이 잘못되면 MCP 서버가 시작되지 않습니다. 이 변수를
+설정하면 `get_postgresql_config`는 `statement_timeout`에 이 값을 source `session`으로
+표시하며, `reset_val`은 세션이 시작될 때의 값입니다.
 
 **PostgreSQL로의 TLS**: 서버는 asyncpg로 연결하며, asyncpg는 아래 libpq 환경 변수를
 읽습니다. `POSTGRES_*` 변수와 함께 설정하세요.
