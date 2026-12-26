@@ -55,12 +55,14 @@ elicitation, roots), 독립 스트림의 알림(`list_changed` 등), 스트림 �
 PostgreSQL을 처음 시작할 때 이 데이터베이스가 자동으로 만들어집니다.
 
 **쿼리 실행 시간 제한**: `POSTGRES_STATEMENT_TIMEOUT`을 설정하면 각 쿼리는 자체 트랜잭션에서
-`SET LOCAL statement_timeout`을 걸고 실행됩니다. 그래서 커넥션 풀러를 거쳐도 동작하며 다른
+`SET LOCAL statement_timeout`을 걸고 실행됩니다. 그래서 pooler를 거쳐도 동작하며 다른
 클라이언트에는 영향을 주지 않습니다. 더 오래 실행되는 쿼리는 PostgreSQL이 취소하고, 도구는
 `canceling statement due to statement timeout` 오류를 반환합니다. `0`은 PostgreSQL 서버에
 설정된 값이 있어도 제한을 끕니다. 값이 잘못되면 MCP 서버가 시작되지 않습니다. 이 변수를
 설정하면 `get_postgresql_config`는 `statement_timeout`에 이 값을 source `session`으로
 표시하며, `reset_val`은 세션이 시작될 때의 값입니다.
+2s 미만으로 설정하면 락을 기다리는 쿼리도 2초 lock timeout보다 먼저 취소되므로, 재시도되지
+않고 오류에 `get_lock_monitoring` 안내도 나오지 않습니다.
 
 **PostgreSQL로의 TLS**: 서버는 asyncpg로 연결하며, asyncpg는 아래 libpq 환경 변수를
 읽습니다. `POSTGRES_*` 변수와 함께 설정하세요.
