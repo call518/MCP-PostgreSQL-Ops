@@ -908,6 +908,43 @@ async def test_queries_run_read_only(server, monkeypatch):
             await conn.close()
 
 
+@pytest.mark.parametrize("server", _params(["primary", *POOLERS, "standby"]))
+async def test_application_name(server, monkeypatch):
+    """PostgreSQL shows the configured name; ProxySQL uses its own for its server connections."""
+    _use_server(monkeypatch, *server)
+    monkeypatch.setattr(_functions, "APPLICATION_NAME", "mcp-name-check")
+    rows = await _functions.execute_query(
+        "SELECT application_name FROM pg_stat_activity WHERE pid = (SELECT pg_backend_pid())"
+    )
+    expected = "proxysql" if server[1] == "proxysql" else "mcp-name-check"
+    assert rows == [{"application_name": expected}]
+
+
+@pytest.mark.parametrize("server", _params(["primary", *POOLERS, "standby"]))
+async def test_statement_timeout(server, monkeypatch):
+    """A long query is canceled, and the timeout does not reach other clients."""
+    _use_server(monkeypatch, *server)
+    monkeypatch.setattr(_functions, "STATEMENT_TIMEOUT", "300ms")
+    rows = await _functions.execute_query("SHOW statement_timeout")
+    assert rows == [{"statement_timeout": "300ms"}]
+    with pytest.raises(asyncpg.exceptions.QueryCanceledError, match="statement timeout"):
+        await _functions.execute_query("SELECT pg_sleep(5)")
+    for _ in range(8):
+        conn = await _connect()
+        try:
+            assert await conn.fetchval("SHOW statement_timeout") == "0"
+        finally:
+            await conn.close()
+
+
+async def test_advisor_reports_server_statement_timeout(setup_env, monkeypatch):
+    """The advisor shows the server's statement_timeout, not the one of this server's queries."""
+    monkeypatch.setattr(_functions, "STATEMENT_TIMEOUT", "47s")
+    result = await _call(_fn("get_configuration_advisor"), interval_seconds=1)
+    assert "statement_timeout=0 (disabled) (session start value)" in result, result
+    assert "47s" not in result, result
+
+
 class TestPoolers:
 
     @pytest.fixture

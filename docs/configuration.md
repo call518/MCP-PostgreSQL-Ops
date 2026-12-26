@@ -43,6 +43,8 @@ state. This server's tools use none of them.
 | `POSTGRES_USER` | PostgreSQL connection username (needs read permissions) | `postgres` | `postgres` |
 | `POSTGRES_PASSWORD` | PostgreSQL user password (supports special characters) | `changeme` | `changeme` |
 | `POSTGRES_DB` | Default database name for connections | `testdb` | `ecommerce` |
+| `POSTGRES_APPLICATION_NAME` | Name of the server's sessions in `pg_stat_activity` and in log lines with `%a`. ProxySQL replaces it with `proxysql` | `mcp-postgresql-ops` | - |
+| `POSTGRES_STATEMENT_TIMEOUT` | Longest run time of one query, in milliseconds or with a unit (`ms`, `s`, `min`, `h`, `d`), for example `30s`; see the note below | - (the PostgreSQL server's setting applies) | - |
 | `POSTGRES_MAX_CONNECTIONS` | PostgreSQL max_connections configuration parameter | `200` | `200` |
 | `DOCKER_BIND_ADDRESS` | Host address for published Docker ports | `127.0.0.1` | `127.0.0.1` |
 | `DOCKER_EXTERNAL_PORT_OPENWEBUI` | Host port mapping for Open WebUI container | `8080` | `3003` |
@@ -51,6 +53,8 @@ state. This server's tools use none of them.
 | `DOCKER_INTERNAL_PORT_POSTGRESQL` | PostgreSQL container internal port | `5432` | `5432` |
 
 **Note**: `POSTGRES_DB` serves as the default target database for operations when no specific database is specified. In Docker environments, if set to a non-default name, this database will be automatically created during initial PostgreSQL startup.
+
+**Statement timeout**: When `POSTGRES_STATEMENT_TIMEOUT` is set, each query runs with `SET LOCAL statement_timeout` in its own transaction, so it also works through connection poolers and does not reach other clients. PostgreSQL cancels a query that runs longer, and the tool returns the error `canceling statement due to statement timeout`. `0` turns the timeout off, even if the PostgreSQL server sets one. The MCP server does not start with an invalid value. `get_postgresql_config` then shows this value for `statement_timeout`, with source `session`; `reset_val` is the value the session started with.
 
 **TLS to PostgreSQL**: The server connects with asyncpg, which reads the libpq environment variables below. Set them next to the `POSTGRES_*` variables:
 

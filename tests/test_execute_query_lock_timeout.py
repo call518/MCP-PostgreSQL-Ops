@@ -20,7 +20,8 @@ def _conn(fetch_side_effect, execute_side_effect=None):
 
 
 async def _run(conn, params=None):
-    with patch.object(fn, "get_db_connection", AsyncMock(return_value=conn)):
+    with patch.object(fn, "get_db_connection", AsyncMock(return_value=conn)), \
+            patch.object(fn, "STATEMENT_TIMEOUT", None):
         return await fn.execute_query("SELECT 1 AS x", params)
 
 

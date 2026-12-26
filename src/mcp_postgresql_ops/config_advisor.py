@@ -274,9 +274,10 @@ class Setting:
 def setting_from_row(row: Dict[str, Any]) -> Setting:
     """Build a Setting; a value set by this tool's own session is replaced by reset_val.
 
-    execute_query sets lock_timeout with SET LOCAL, so pg_settings shows source
-    'session' for it. reset_val is the value the session started with, which
-    includes per-database and per-role overrides; its source is not reported.
+    execute_query sets lock_timeout, and statement_timeout when configured, with
+    SET LOCAL, so pg_settings shows source 'session' for them. reset_val is the
+    value the session started with, which includes per-database and per-role
+    overrides; its source is not reported.
     """
     setting, source = row["setting"], row["source"]
     if source == "session":
