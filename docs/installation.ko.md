@@ -6,7 +6,8 @@
 
 | 구성 | 적합한 경우 | 필요 조건 | 가이드 |
 | --- | --- | --- | --- |
-| MCPB 확장 | 가장 빠른 Claude Desktop 설정 | Claude Desktop | [빠른 시작, 방법 A](../README.ko.md#방법-a-claude-desktop-확장-가장-빠름) |
+| MCPB 확장 | 가장 빠른 Claude Desktop 설정 | Claude Desktop | [빠른 시작, 방법 A](../README.ko.md#방법-a-claude-desktop-mcpb-확장-가장-빠름) |
+| `claude mcp add` | 명령 하나로 끝나는 Claude Code 설정 | Claude Code, `uv` | [빠른 시작, 방법 B](../README.ko.md#방법-b-claude-code-cli-명령-하나로-추가) |
 | `uvx --python 3.12 mcp-postgresql-ops` | 명시적인 로컬 설정 | `uv` | [아래](#pypi에서-uvx로-실행) |
 | Docker Compose | OpenWebUI와 HTTP MCP 클라이언트 | Docker Compose | [OpenWebUI 가이드](openwebui-guide.ko.md) |
 | 소스 체크아웃 | 개발과 사용자 정의 | Git, `uv` | [아래](#소스에서-실행) |

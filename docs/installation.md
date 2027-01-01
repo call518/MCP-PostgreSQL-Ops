@@ -6,7 +6,8 @@ All methods run the same server. Choose one; they are not cumulative.
 
 | Setup | Best for | Requirements | Guide |
 | --- | --- | --- | --- |
-| MCPB extension | Fastest Claude Desktop setup | Claude Desktop | [Quick Start, option A](../README.md#option-a-claude-desktop-extension-fastest) |
+| MCPB extension | Fastest Claude Desktop setup | Claude Desktop | [Quick Start, option A](../README.md#option-a-claude-desktop-mcpb-extension-fastest) |
+| `claude mcp add` | One-command Claude Code setup | Claude Code, `uv` | [Quick Start, option B](../README.md#option-b-claude-code-cli-one-command) |
 | `uvx --python 3.12 mcp-postgresql-ops` | Explicit local configuration | `uv` | [below](#run-from-pypi-with-uvx) |
 | Docker Compose | OpenWebUI and HTTP MCP clients | Docker Compose | [OpenWebUI guide](openwebui-guide.md) |
 | Source checkout | Development and customization | Git, `uv` | [below](#run-from-source) |

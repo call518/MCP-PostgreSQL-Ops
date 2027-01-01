@@ -71,12 +71,12 @@ More examples are available in the
 ## Quick Start
 
 You need a PostgreSQL server reachable from the computer that runs the MCP
-server, or Docker for the included demo database. Pick one of the two paths
-below; both are read-only.
+server, or Docker for the included demo database. Pick one of the three paths
+below; all are read-only.
 
 <a id="claude-desktop-integration"></a>
 
-### Option A: Claude Desktop extension (fastest)
+### Option A: Claude Desktop MCPB extension (fastest)
 
 Requirements: Claude Desktop with extension support and a PostgreSQL server
 reachable from the computer running Claude Desktop.
@@ -93,7 +93,38 @@ The password field is marked sensitive and is stored by Claude Desktop. The
 extension runs the server locally over `stdio`; it does not expose an HTTP
 port.
 
-### Option B: OpenWebUI 0.13 with the included demo database
+### Option B: Claude Code CLI (one command)
+
+Requirements: [Claude Code](https://code.claude.com/docs/en/setup),
+[`uv`](https://docs.astral.sh/uv/getting-started/installation/), and a PostgreSQL
+server reachable from the computer running Claude Code.
+
+1. Replace the connection values with your own and run this in a terminal
+   (bash or zsh):
+
+   ```bash
+   claude mcp add mcp-postgresql-ops --scope user \
+     --env POSTGRES_HOST=127.0.0.1 \
+     --env POSTGRES_PORT=5432 \
+     --env POSTGRES_USER=postgres \
+     --env POSTGRES_PASSWORD='your-password' \
+     --env POSTGRES_DB=postgres \
+     -- uvx --python 3.12 mcp-postgresql-ops --type stdio
+   ```
+
+2. Start a new `claude` session and check in `/mcp` that `mcp-postgresql-ops` is
+   connected. This confirms that the MCP server starts, not that the PostgreSQL
+   login works.
+3. Ask Claude:
+   `Use mcp-postgresql-ops to show the current active PostgreSQL connections.`
+
+`--scope user` makes the server available in all your projects; omit it to add
+the server to the current project only. Claude Code stores these values,
+including the password, in `~/.claude.json`, and the command may stay in your
+shell history. To remove the server, run
+`claude mcp remove mcp-postgresql-ops --scope user`.
+
+### Option C: OpenWebUI 0.13 with the included demo database
 
 Requirements: Git, Docker with the Compose plugin, and an OpenWebUI model
 provider whose model supports tool calling.

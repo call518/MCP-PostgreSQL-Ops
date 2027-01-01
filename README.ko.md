@@ -70,12 +70,12 @@ ecommerce 스키마의 테이블 관계를 그려 줘
 ## 빠른 시작
 
 MCP 서버를 실행하는 컴퓨터에서 접속할 수 있는 PostgreSQL 서버가 있거나, 포함된
-데모 데이터베이스를 띄울 Docker가 필요합니다. 아래 두 방법 중 하나를 고르세요.
-두 방법 모두 읽기 전용입니다.
+데모 데이터베이스를 띄울 Docker가 필요합니다. 아래 세 방법 중 하나를 고르세요.
+세 방법 모두 읽기 전용입니다.
 
 <a id="claude-desktop-integration"></a>
 
-### 방법 A: Claude Desktop 확장 (가장 빠름)
+### 방법 A: Claude Desktop MCPB 확장 (가장 빠름)
 
 필요 조건: 확장을 지원하는 Claude Desktop, 그리고 Claude Desktop을 실행하는
 컴퓨터에서 접속할 수 있는 PostgreSQL 서버.
@@ -90,7 +90,36 @@ MCP 서버를 실행하는 컴퓨터에서 접속할 수 있는 PostgreSQL 서�
 비밀번호 입력란은 민감 정보로 표시되며 Claude Desktop이 저장합니다. 확장은
 서버를 로컬에서 `stdio`로 실행하며 HTTP 포트를 열지 않습니다.
 
-### 방법 B: 포함된 데모 데이터베이스와 OpenWebUI 0.13
+### 방법 B: Claude Code CLI (명령 하나로 추가)
+
+필요 조건: [Claude Code](https://code.claude.com/docs/en/setup),
+[`uv`](https://docs.astral.sh/uv/getting-started/installation/), 그리고 Claude
+Code를 실행하는 컴퓨터에서 접속할 수 있는 PostgreSQL 서버.
+
+1. 연결 값을 실제 값으로 바꿔 터미널(bash 또는 zsh)에서 실행합니다.
+
+   ```bash
+   claude mcp add mcp-postgresql-ops --scope user \
+     --env POSTGRES_HOST=127.0.0.1 \
+     --env POSTGRES_PORT=5432 \
+     --env POSTGRES_USER=postgres \
+     --env POSTGRES_PASSWORD='your-password' \
+     --env POSTGRES_DB=postgres \
+     -- uvx --python 3.12 mcp-postgresql-ops --type stdio
+   ```
+
+2. 새 `claude` 세션을 시작하고 `/mcp`에서 `mcp-postgresql-ops`가 연결되었는지
+   확인합니다. MCP 서버가 시작된다는 뜻이며, PostgreSQL 로그인 성공을 뜻하지는
+   않습니다.
+3. Claude에게 물어봅니다:
+   `Use mcp-postgresql-ops to show the current active PostgreSQL connections.`
+
+`--scope user`는 모든 프로젝트에서 서버를 쓸 수 있게 합니다. 생략하면 현재
+프로젝트에만 추가됩니다. Claude Code는 비밀번호를 포함한 이 값들을
+`~/.claude.json`에 저장하며, 명령이 셸 기록에 남을 수 있습니다. 서버를
+제거하려면 `claude mcp remove mcp-postgresql-ops --scope user`를 실행하세요.
+
+### 방법 C: 포함된 데모 데이터베이스와 OpenWebUI 0.13
 
 필요 조건: Git, Compose 플러그인이 있는 Docker, 그리고 도구 호출(tool calling)을
 지원하는 모델이 있는 OpenWebUI 모델 제공자.
